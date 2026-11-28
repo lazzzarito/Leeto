@@ -229,10 +229,6 @@ export default function LibraryPage() {
 
       {booksLoading || refreshing ? (
         <LibrarySkeleton />
-      ) : books.length === 0 ? (
-        <section aria-label="Biblioteca vacía">
-          <Dropzone onFiles={(files) => void importFiles(files)} />
-        </section>
       ) : (
         <LibraryTabs
           books={books}
@@ -244,6 +240,13 @@ export default function LibraryPage() {
           onRefresh={refreshLibrary}
           onEdit={(book) => setEditingBookId(book.id)}
           onDelete={setDeletingBook}
+          emptyState={
+            books.length === 0 ? (
+              <section aria-label="Biblioteca vacía" className="pt-2">
+                <Dropzone onFiles={(files) => void importFiles(files)} />
+              </section>
+            ) : undefined
+          }
         />
       )}
 

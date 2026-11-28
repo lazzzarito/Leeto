@@ -1,5 +1,5 @@
 import * as Tabs from '@radix-ui/react-tabs';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import PlayerNotch from '@/components/player/PlayerNotch';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { APP_LABEL } from '@/lib/buildInfo';
@@ -28,6 +28,8 @@ interface LibraryTabsProps {
   onRefresh: () => void;
   onEdit: (book: LeetoBook) => void;
   onDelete: (book: LeetoBook) => void;
+  /** Biblioteca sin libros: mantiene la cabecera y muestra este contenido. */
+  emptyState?: ReactNode;
 }
 
 const TRIGGER_CLASS =
@@ -67,6 +69,7 @@ export default function LibraryTabs({
   onRefresh,
   onEdit,
   onDelete,
+  emptyState,
 }: LibraryTabsProps) {
   const statusCounts = countBooksByStatus(books, progressByBook);
   const visibleBooks = filterBooks(books, query);
@@ -200,73 +203,77 @@ export default function LibraryTabs({
         </div>
       </div>
 
-      <div className="min-h-[45svh] w-full min-w-0 overflow-x-clip">
-        <Tabs.Content value="reading" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
-          {visibleReading.length > 0 ? (
-            <BookGrid books={visibleReading} onEdit={onEdit} onDelete={onDelete} />
-          ) : (
-            <NoResults message={query ? undefined : 'Sin libros en lectura.'} />
-          )}
-        </Tabs.Content>
+      {emptyState ? (
+        <div className="min-h-[45svh] w-full min-w-0 overflow-x-clip">{emptyState}</div>
+      ) : (
+        <div className="min-h-[45svh] w-full min-w-0 overflow-x-clip">
+          <Tabs.Content value="reading" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
+            {visibleReading.length > 0 ? (
+              <BookGrid books={visibleReading} onEdit={onEdit} onDelete={onDelete} />
+            ) : (
+              <NoResults message={query ? undefined : 'Sin libros en lectura.'} />
+            )}
+          </Tabs.Content>
 
-        <Tabs.Content value="finished" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
-          {visibleFinished.length > 0 ? (
-            <BookGrid books={visibleFinished} onEdit={onEdit} onDelete={onDelete} />
-          ) : (
-            <NoResults message={query ? undefined : 'Sin libros terminados.'} />
-          )}
-        </Tabs.Content>
+          <Tabs.Content value="finished" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
+            {visibleFinished.length > 0 ? (
+              <BookGrid books={visibleFinished} onEdit={onEdit} onDelete={onDelete} />
+            ) : (
+              <NoResults message={query ? undefined : 'Sin libros terminados.'} />
+            )}
+          </Tabs.Content>
 
-        <Tabs.Content value="favorites" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
-          {visibleFavorites.length > 0 ? (
-            <BookGrid books={visibleFavorites} onEdit={onEdit} onDelete={onDelete} />
-          ) : (
-            <NoResults message={query ? undefined : 'Marca favoritos desde el menú de cada portada.'} />
-          )}
-        </Tabs.Content>
+          <Tabs.Content value="favorites" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
+            {visibleFavorites.length > 0 ? (
+              <BookGrid books={visibleFavorites} onEdit={onEdit} onDelete={onDelete} />
+            ) : (
+              <NoResults message={query ? undefined : 'Marca favoritos desde el menú de cada portada.'} />
+            )}
+          </Tabs.Content>
 
-        <Tabs.Content value="all" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
-          {visibleBooks.length > 0 ? (
-            <BookGrid books={visibleBooks} onEdit={onEdit} onDelete={onDelete} />
-          ) : (
-            <NoResults />
-          )}
-        </Tabs.Content>
+          <Tabs.Content value="all" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
+            {visibleBooks.length > 0 ? (
+              <BookGrid books={visibleBooks} onEdit={onEdit} onDelete={onDelete} />
+            ) : (
+              <NoResults />
+            )}
+          </Tabs.Content>
 
-        <Tabs.Content value="authors" className="w-full min-w-0 space-y-5 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
-          {visibleBooks.length > 0 ? (
-            groupByAuthor(visibleBooks).map((group) => (
-              <section key={group.key} aria-label={`Libros de ${group.label}`} className="space-y-2">
-                <h3 className="text-sm font-medium">
-                  {group.label} <span className="text-muted-foreground">({group.books.length})</span>
-                </h3>
-                <BookGrid books={group.books} onEdit={onEdit} onDelete={onDelete} />
-              </section>
-            ))
-          ) : (
-            <NoResults />
-          )}
-        </Tabs.Content>
+          <Tabs.Content value="authors" className="w-full min-w-0 space-y-5 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
+            {visibleBooks.length > 0 ? (
+              groupByAuthor(visibleBooks).map((group) => (
+                <section key={group.key} aria-label={`Libros de ${group.label}`} className="space-y-2">
+                  <h3 className="text-sm font-medium">
+                    {group.label} <span className="text-muted-foreground">({group.books.length})</span>
+                  </h3>
+                  <BookGrid books={group.books} onEdit={onEdit} onDelete={onDelete} />
+                </section>
+              ))
+            ) : (
+              <NoResults />
+            )}
+          </Tabs.Content>
 
-        <Tabs.Content value="sagas" className="w-full min-w-0 space-y-5 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
-          {visibleBooks.length > 0 ? (
-            groupBySaga(visibleBooks).map((group) => (
-              <section key={group.key} aria-label={`Saga ${group.label}`} className="space-y-2">
-                <h3 className="text-sm font-medium">
-                  {group.label} <span className="text-muted-foreground">({group.books.length})</span>
-                </h3>
-                <BookGrid books={group.books} onEdit={onEdit} onDelete={onDelete} />
-              </section>
-            ))
-          ) : (
-            <NoResults />
-          )}
-        </Tabs.Content>
+          <Tabs.Content value="sagas" className="w-full min-w-0 space-y-5 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
+            {visibleBooks.length > 0 ? (
+              groupBySaga(visibleBooks).map((group) => (
+                <section key={group.key} aria-label={`Saga ${group.label}`} className="space-y-2">
+                  <h3 className="text-sm font-medium">
+                    {group.label} <span className="text-muted-foreground">({group.books.length})</span>
+                  </h3>
+                  <BookGrid books={group.books} onEdit={onEdit} onDelete={onDelete} />
+                </section>
+              ))
+            ) : (
+              <NoResults />
+            )}
+          </Tabs.Content>
 
-        <Tabs.Content value="quotes" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
-          <QuoteList quotes={visibleQuotes} books={books} query={query} />
-        </Tabs.Content>
-      </div>
+          <Tabs.Content value="quotes" className="w-full min-w-0 focus-visible:outline-none data-[state=inactive]:hidden data-[state=active]:animate-[leeto-tab-fade_160ms_ease-out]">
+            <QuoteList quotes={visibleQuotes} books={books} query={query} />
+          </Tabs.Content>
+        </div>
+      )}
     </Tabs.Root>
   );
 }

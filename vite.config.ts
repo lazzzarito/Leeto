@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { loadEnv } from 'vite';
@@ -143,7 +143,26 @@ export default defineConfig(({ mode }) => {
         process.env.VITE_GOOGLE_DRIVE_CLIENT_ID || env.VITE_GOOGLE_DRIVE_CLIENT_ID || '',
       ),
     },
-    plugins: [siteMetadata(site), excludeApkDownloads(), serviceWorkerPrecache(), react()],
+    plugins: [
+      siteMetadata(site),
+      excludeApkDownloads(),
+      serviceWorkerPrecache(),
+      // La etiqueta de versión se inyecta desde package.json. En desarrollo,
+      // reiniciamos Vite cuando cambia para que aparezca sin recargar a mano.
+      {
+        name: 'leeto-watch-package-version',
+        configureServer(server) {
+          const manifest = join(rootDir, 'package.json');
+          server.watcher.add(manifest);
+          server.watcher.on('change', (changed) => {
+            if (resolve(changed) !== manifest) return;
+            server.config.logger.info('[leeto] Versión cambiada; reiniciando el servidor.');
+            void server.restart();
+          });
+        },
+      },
+      react(),
+    ],
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),
