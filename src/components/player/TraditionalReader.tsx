@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye, Volume2 } from 'lucide-react';
+import { Eye } from 'lucide-react';
 import ImageBlock from '@/components/player/ImageBlock';
 import PlayerSettingsDialog from '@/components/player/PlayerSettingsDialog';
 import StoriesBar from '@/components/player/StoriesBar';
@@ -23,8 +23,12 @@ import {
   hasRealPages,
   type BookPage,
 } from '@/core/player/pages';
-import { getClipDuration } from '@/core/player/state';
 import { ensureToc, findActiveTocPath } from '@/core/player/toc';
+import {
+  VOICE_WORD_ATTRIBUTE,
+  voiceMarkup,
+  voiceWordIndex,
+} from '@/core/player/voiceMarkup';
 import { useBookProgressState } from '@/hooks/useLibrary';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { cn } from '@/lib/cn';
@@ -104,8 +108,7 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const voiceClipRef = useRef<number | undefined>(undefined);
-  const voiceWordRefs = useRef(new Map<string, Array<HTMLSpanElement | null>>());
-  const voiceBlockRef = useRef<string | undefined>(undefined);
+  const voiceWordRef = useRef<HTMLElement[]>([]);
   const gestureLockRef = useRef(0);
   const viewKeyRef = useRef<string | undefined>(undefined);
   const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => undefined);
@@ -146,12 +149,6 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
   const entries = useMemo(() => ensureToc({ chapters: book.chapters, toc: book.toc }), [book]);
   const activeClip = player.clip;
   const voiceEnabled = settings.ttsEnabled;
-  const voicePlaying = player.state.status === 'playing';
-  const voiceDuration = getClipDuration(player.state);
-  const voiceFraction =
-    voiceDuration > 0
-      ? Math.min(1, Math.max(0, player.state.elapsedMs / voiceDuration))
-      : 0;
   const activePath = useMemo(
     () => findActiveTocPath(entries, activeClip, book.chapters),
     [entries, activeClip, book.chapters],
@@ -192,6 +189,16 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     () => new Map(allBlocks.map((item) => [item.block.id, item])),
     [allBlocks],
   );
+  // Solo se prepara el marcado cuando hay voz; el HTML original se toca lo
+  // justo para envolver palabras, sin cambiar etiquetas ni estilos del libro.
+  const voiceHtmlById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!voiceEnabled) return map;
+    allBlocks.forEach(({ block }) => {
+      if (block.type === 'text') map.set(block.id, voiceMarkup(block.html ?? block.content));
+    });
+    return map;
+  }, [allBlocks, voiceEnabled]);
   const measureWidth = Math.max(
     200,
     Math.min(viewport.width, 70 * settings.fontSize * 0.5) - (viewport.width >= 640 ? 80 : 40),
@@ -358,6 +365,30 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     [activePages, isHorizontal, markProgrammaticScroll],
   );
 
+  // La voz no cambia de bloque hasta terminar el fragmento: entre tanto la
+  // palabra activa arrastra suavemente el documento para no perder el sitio.
+  const followVoiceWord = useCallback(
+    (element: HTMLElement) => {
+      const root = scrollRef.current;
+      if (!root) return;
+      const container = isHorizontal
+        ? (element.closest<HTMLElement>('.leeto-slide-content')?.parentElement ?? root)
+        : root;
+      const rect = element.getBoundingClientRect();
+      const bounds = container.getBoundingClientRect();
+      const topLimit = bounds.top + bounds.height * (isHorizontal ? 0.12 : 0.18);
+      const bottomLimit = bounds.top + bounds.height * (isHorizontal ? 0.88 : 0.82);
+      if (rect.top >= topLimit && rect.bottom <= bottomLimit) return;
+      const smooth = !reducedMotion;
+      markProgrammaticScroll(smooth);
+      container.scrollBy({
+        top: rect.top - bounds.top - bounds.height * 0.35,
+        behavior: smooth ? 'smooth' : 'auto',
+      });
+    },
+    [isHorizontal, markProgrammaticScroll, reducedMotion],
+  );
+
   const flashBlock = useCallback((blockId: string) => {
     clearTimer(highlightTimerRef);
     setHighlightId(blockId);
@@ -450,8 +481,8 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     };
   }, [allBlocks, isHorizontal, seekToBlock]);
 
-  // Con la voz, el reproductor cambia de clip al terminar cada fragmento: la
-  // vista sigue al texto leído en cualquiera de los dos ejes.
+  // Al terminar un fragmento la voz pasa al siguiente: en horizontal hay que
+  // cambiar de página; en vertical lo hace el seguimiento de la palabra activa.
   useEffect(() => {
     const index = player.state.clipIndex;
     if (voiceClipRef.current === undefined) {
@@ -466,8 +497,8 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     if (isHorizontal) {
       const target = findPageIndexForBlock(activePages, clip.block.id);
       setCurrentPage(target);
+      scrollToBlock(clip.block.id, !reducedMotion);
     }
-    scrollToBlock(clip.block.id, !reducedMotion);
   }, [
     activePages,
     isHorizontal,
@@ -478,35 +509,48 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     scrollToBlock,
   ]);
 
-  // El resaltado palabra por palabra se escribe en el DOM, igual que en el
-  // lector moderno: los boundary de voz mueven `activeWordIndex` sin reedificar
-  // el texto del libro.
+  // El playhead se escribe en el DOM: los eventos de voz mueven la palabra
+  // activa sin reedificar el libro, y el documento la sigue.
   useEffect(() => {
-    const reset = (blockId?: string) => {
-      if (!blockId) return;
-      voiceWordRefs.current.get(blockId)?.forEach((element) => {
-        if (!element) return;
+    const previous = voiceWordRef.current;
+    const clip = activeClip;
+    if (!voiceEnabled || !clip || clip.block.type !== 'text') {
+      previous.forEach((element) => {
         element.dataset.playhead = 'uniform';
         element.removeAttribute('aria-current');
       });
-    };
-    const previous = voiceBlockRef.current;
-    const current = voiceEnabled && !reducedMotion ? activeClip?.block.id : undefined;
-    if (previous && previous !== current) reset(previous);
-    voiceBlockRef.current = current;
-    if (!current) return;
-    const words = voiceWordRefs.current.get(current);
-    if (!words?.length) return;
-    const index = Math.min(words.length - 1, Math.max(0, player.activeWordIndex));
-    words.forEach((element, position) => {
-      if (!element) return;
-      const state = position < index ? 'read' : position === index ? 'active' : 'future';
-      if (element.dataset.playhead === state) return;
-      element.dataset.playhead = state;
-      if (state === 'active') element.setAttribute('aria-current', 'true');
-      else element.removeAttribute('aria-current');
+      voiceWordRef.current = [];
+      return;
+    }
+    const block = blockRefs.current.get(clip.block.id);
+    if (!block) return;
+    const index = voiceWordIndex(clip.block.content, clip.segmentIndex, player.activeWordIndex);
+    const candidates = Array.from(
+      block.querySelectorAll<HTMLElement>(`[${VOICE_WORD_ATTRIBUTE}]`),
+    );
+    if (candidates.length === 0) return;
+    // Una palabra partida por `<em>` comparte índice: se resalta entera.
+    const active = candidates.filter((element) => Number(element.dataset.voiceWord) === index);
+    const targets = active.length > 0 ? active : [candidates[Math.min(index, candidates.length - 1)]!];
+    previous.forEach((element) => {
+      if (targets.includes(element)) return;
+      element.dataset.playhead = 'read';
+      element.removeAttribute('aria-current');
     });
-  }, [activeClip?.block.id, player.activeWordIndex, reducedMotion, voiceEnabled]);
+    targets.forEach((element) => {
+      element.dataset.playhead = reducedMotion ? 'marker' : 'active';
+      element.setAttribute('aria-current', 'true');
+    });
+    voiceWordRef.current = targets;
+    if (player.state.status === 'playing' && targets[0]) followVoiceWord(targets[0]);
+  }, [
+    activeClip,
+    followVoiceWord,
+    player.activeWordIndex,
+    player.state.status,
+    reducedMotion,
+    voiceEnabled,
+  ]);
 
   useEffect(() => {
     const onChange = () => {
@@ -661,7 +705,7 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
       )}
       {block.type === 'text' ? (
         block.html ? (
-          <div dangerouslySetInnerHTML={{ __html: block.html }} />
+          <div dangerouslySetInnerHTML={{ __html: voiceHtmlById.get(block.id) ?? block.html }} />
         ) : (
           <p
             className={cn(
@@ -681,14 +725,7 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
               ? block.content.split(/\s+/).filter(Boolean).map((word, index, words) => (
                   <span
                     key={index}
-                    ref={(element) => {
-                      let refs = voiceWordRefs.current.get(block.id);
-                      if (!refs) {
-                        refs = [];
-                        voiceWordRefs.current.set(block.id, refs);
-                      }
-                      refs[index] = element;
-                    }}
+                    data-voice-word={index}
                     data-playhead="uniform"
                     className="kinetic-word"
                   >
@@ -722,7 +759,6 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
       style={typography}
       className={cn(
         'mb-6 scroll-mt-20',
-        voiceEnabled && activeClip?.block.id === item.block.id && 'leeto-voice-active',
         highlightId === item.block.id && !reducedMotion && 'traditional-highlight',
       )}
     >
@@ -778,33 +814,6 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
           onToggleFullscreen={toggleFullscreen}
         />
       )}
-
-      {chromeVisible && voiceEnabled && (
-        <div className="bg-reader/95 border-border/50 shrink-0 border-b px-3 py-1.5 sm:px-5">
-          <div className="mx-auto flex max-w-[70ch] items-center gap-2 text-[11px]" aria-hidden="true">
-            <Volume2
-              className={cn('size-3.5 shrink-0', voicePlaying && 'leeto-voice-live')}
-              aria-hidden="true"
-            />
-            <span className="text-muted-foreground min-w-0 flex-1 truncate">
-              {chapterTitles.get(activeClip?.chapterIndex ?? 0) ?? book.title} · fragmento{' '}
-              {(activeClip?.segmentIndex ?? 0) + 1} de {activeClip?.segmentCount ?? 1}
-            </span>
-            <span className="tabular-nums opacity-60">{Math.round(voiceFraction * 100)}%</span>
-          </div>
-          <div className="bg-muted mx-auto mt-1 h-[2px] max-w-[70ch] overflow-hidden rounded-full" aria-hidden="true">
-            <div
-              className="bg-primary h-full rounded-full transition-[width] duration-150 ease-linear"
-              style={{ width: `${voiceFraction * 100}%` }}
-            />
-          </div>
-        </div>
-      )}
-      <p aria-live="polite" className="sr-only">
-        {voiceEnabled && activeClip
-          ? `Fragmento ${activeClip.segmentIndex + 1} de ${activeClip.segmentCount} de ${chapterTitles.get(activeClip.chapterIndex) ?? book.title}`
-          : ''}
-      </p>
 
       {isHorizontal && chromeVisible && activePages.length > 0 && (
         <div className="pointer-events-none absolute top-16 left-1/2 z-10 -translate-x-1/2 text-xs opacity-60">
