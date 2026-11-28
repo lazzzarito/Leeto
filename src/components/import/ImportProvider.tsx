@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 import { describeImportBatch, type ImportBatchSummary } from '@/core/import/batch';
-import { isDuplicate, persistParseResult } from '@/core/db/import';
-import { parseFile, type ParseProgress } from '@/core/parsers';
+import { persistParseResult } from '@/core/db/import';
+import { booksRepo } from '@/core/db/repositories';
+import { EPUB_MIME, parseFile, type ParseProgress } from '@/core/parsers';
 import type { ParseStage } from '@/core/parsers/types';
 import { notifyLocalSyncChange } from '@/core/sync/scheduler';
 import { hashBytes } from '@/lib/hash';
@@ -75,7 +76,22 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         patchJob(id, { status: 'hashing', progress: 2 });
         const bytes = new Uint8Array(await file.arrayBuffer());
         const contentHash = await hashBytes(bytes);
-        if (await isDuplicate(contentHash)) {
+        const existing = await booksRepo.get(contentHash);
+        // Los EPUB importados antes del HTML semántico se reimportan una sola
+        // vez; `stylesRefreshedAt` evita repetirlo si el archivo no tiene CSS
+        // ni marcado aprovechable. El progreso se conserva al persistir.
+        const hasOriginalStyles = (book: typeof existing): boolean =>
+          Boolean(book?.readingCss) ||
+          Boolean(
+            book?.chapters.some((chapter) =>
+              chapter.blocks.some((block) => block.type === 'text' && Boolean(block.html)),
+            ),
+          );
+        const needsHtml =
+          existing?.mimeType === EPUB_MIME &&
+          !existing.stylesRefreshedAt &&
+          !hasOriginalStyles(existing);
+        if (existing && !needsHtml) {
           if (batched) { summary.duplicates += 1; completeJob(id, { status: 'duplicate', progress: 100 }); }
           else finishJob(id, { status: 'duplicate', progress: 100 }, { kind: 'info', title: 'Ya estaba en la biblioteca', detail: file.name });
           continue;
@@ -87,8 +103,10 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         await persistParseResult(result);
         // Reimportar puede revivir un tombstone; el sync debe enterarse ya.
         notifyLocalSyncChange();
+        const recovered = needsHtml && hasOriginalStyles(result as unknown as typeof existing);
+        const detail = recovered ? 'Estilos originales recuperados' : result.title || file.name;
         if (batched) { summary.imported += 1; completeJob(id, { status: 'imported', progress: 100, stage: 'done' }); }
-        else finishJob(id, { status: 'imported', progress: 100, stage: 'done' }, { kind: 'success', title: 'Libro importado', detail: result.title || file.name });
+        else finishJob(id, { status: 'imported', progress: 100, stage: 'done' }, { kind: 'success', title: recovered ? 'Libro actualizado' : 'Libro importado', detail });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Error desconocido';
         if (batched) { summary.failedFiles.push({ name: file.name, error: message }); completeJob(id, { status: 'error', error: message }); }

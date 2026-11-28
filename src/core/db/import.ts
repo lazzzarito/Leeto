@@ -13,6 +13,7 @@ export async function persistParseResult(result: ParseResult): Promise<LeetoBook
   const settings = await getSettings();
   const now = Date.now();
   const volumeNumber = result.volumeNumber;
+  const existingBook = await booksRepo.get(result.contentHash);
 
   const book: LeetoBook = {
     id: result.contentHash,
@@ -28,8 +29,12 @@ export async function persistParseResult(result: ParseResult): Promise<LeetoBook
     ...(typeof volumeNumber === 'number' && Number.isFinite(volumeNumber) ? { volumeNumber } : {}),
     chapters: result.chapters,
     ...(result.toc ? { toc: result.toc } : {}),
+    ...(result.readingCss ? { readingCss: result.readingCss } : {}),
+    stylesRefreshedAt: now,
     totalWordCount: result.totalWordCount,
-    importedAt: now,
+    // La reimportación conserva lo que pertenece al usuario, no al archivo.
+    ...(existingBook?.favorite ? { favorite: true } : {}),
+    importedAt: existingBook?.importedAt ?? now,
     updatedAt: now,
   };
 
@@ -58,18 +63,34 @@ export async function persistParseResult(result: ParseResult): Promise<LeetoBook
 
   await db.transaction('rw', db.books, db.assets, db.progress, async () => {
     await db.books.put(book);
+    // Los ids de assets son nuevos en cada parseo: borrar los anteriores evita
+    // duplicar blobs en IndexedDB cada vez que se reimporta un libro.
+    await db.assets.where('bookId').equals(book.id).delete();
     if (assets.length > 0) await db.assets.bulkPut(assets);
     const existing = await db.progress.get(book.id);
     if (!existing) {
       // Un libro sin bloques no puede tener un progreso válido para el sync.
       if (progress) await db.progress.put(progress);
-    } else if (existing.deletedAt) {
-      // Reimportar tras borrar recupera el progreso en lugar de revivir el tombstone.
-      await db.progress.put({
+    } else {
+      const chapter = result.chapters.find((item) => item.index === existing.chapterIndex);
+      const blockExists = chapter?.blocks.some((block) => block.id === existing.blockId);
+      const fallbackChapter = chapter ?? result.chapters[0];
+      const fallbackBlockId = blockExists
+        ? existing.blockId
+        : (fallbackChapter?.blocks[0]?.id ?? firstBlockId);
+      const restored: ReadingProgress = {
         ...existing,
+        chapterIndex: blockExists ? existing.chapterIndex : (fallbackChapter?.index ?? 0),
+        blockId: fallbackBlockId,
         deletedAt: undefined,
         updatedAt: Math.max(now, existing.updatedAt),
-      });
+      };
+      // Reimportar tras borrar recupera el progreso en lugar de revivir el tombstone.
+      if (!existing.deletedAt && blockExists) {
+        restored.updatedAt = existing.updatedAt;
+        restored.deletedAt = existing.deletedAt;
+      }
+      await db.progress.put(restored);
     }
   });
 

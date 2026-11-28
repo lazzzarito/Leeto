@@ -64,16 +64,20 @@ public class LeetoAudioPlugin extends Plugin {
     public void configure(PluginCall call) {
         JSArray raw = call.getArray("chunks", new JSArray());
         JSArray rawIndices = call.getArray("clipIndices", new JSArray());
+        JSArray rawDurations = call.getArray("durationsMs", new JSArray());
         List<String> chunks = new ArrayList<>();
         List<Integer> indices = new ArrayList<>();
+        List<Long> durations = new ArrayList<>();
         for (int i = 0; i < raw.length(); i++) {
             chunks.add(raw.optString(i));
             indices.add(rawIndices.optInt(i, i));
+            durations.add(rawDurations.optLong(i, 0L));
         }
         LeetoAudioEngine.get()
                 .configure(
                         chunks,
                         indices,
+                        durations,
                         call.getString("title"),
                         call.getString("subtitle"),
                         call.getInt("index", 0),

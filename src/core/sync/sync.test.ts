@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '@/core/db/db';
+import { DEFAULT_SETTINGS, getSettings, normalizeSettings } from '@/core/db/settings';
 import type { ReadingProgress, SavedQuote, SyncEnvelope } from '@/types';
 import { applyMergeResult, loadLocalEnvelope } from './apply';
 import {
@@ -12,7 +13,7 @@ import {
   serializeBackup,
   type BackupStore,
 } from './backup';
-import { createEmptyEnvelope, parseEnvelope, serializeEnvelope } from './envelope';
+import { buildEnvelope, createEmptyEnvelope, parseEnvelope, serializeEnvelope } from './envelope';
 import {
   envelopeFingerprint,
   liveQuotes,
@@ -69,6 +70,17 @@ function envelope(
   };
 }
 
+function settingsEnvelope(deviceId: string, updatedAt: number, fontSize: number): SyncEnvelope {
+  return buildEnvelope({
+    deviceId,
+    progress: [],
+    quotes: [],
+    books: [],
+    settings: normalizeSettings({ ...DEFAULT_SETTINGS, fontSize }),
+    updatedAt,
+  });
+}
+
 class MemoryStore implements BackupStore {
   readonly values = new Map<string, string>();
 
@@ -98,6 +110,46 @@ describe('sobre de sincronización', () => {
     const restored = parseEnvelope(serializeEnvelope(original));
     expect(restored.progress.book_1?.segmentIndex).toBe(3);
     expect(parseEnvelope(serializeEnvelope(original))).toEqual(original);
+  });
+
+  it('round-trip conserva las 3 preferencias v2 y admite un sobre sin settingsV2', () => {
+    const original = settingsEnvelope('dev_A', 100, 20);
+    original.settingsV2 = {
+      updatedAt: 100,
+      values: { readingMode: 'traditional', readingLayout: 'horizontal', wordsPerPage: 640 },
+    };
+
+    const restored = parseEnvelope(serializeEnvelope(original));
+    expect(restored.settingsV2).toEqual(original.settingsV2);
+    expect(restored.settings).toEqual(original.settings);
+
+    const legacy: SyncEnvelope = { ...original };
+    delete legacy.settingsV2;
+    expect(parseEnvelope(serializeEnvelope(legacy))).toEqual(legacy);
+  });
+
+  it('rechaza settingsV2 con claves desconocidas o wordsPerPage fuera de rango', () => {
+    const base = settingsEnvelope('dev_A', 100, 20);
+    const badKey: SyncEnvelope = {
+      ...base,
+      settingsV2: {
+        updatedAt: 100,
+        values: {
+          ...base.settingsV2!.values,
+          wpm: 300,
+        } as never,
+      },
+    };
+    const badRange: SyncEnvelope = {
+      ...base,
+      settingsV2: {
+        updatedAt: 100,
+        values: { ...base.settingsV2!.values, wordsPerPage: 801 },
+      },
+    };
+
+    expect(() => parseEnvelope(serializeEnvelope(badKey))).toThrow(/inválido/);
+    expect(() => parseEnvelope(serializeEnvelope(badRange))).toThrow(/inválido/);
   });
 
   it('rechaza JSON inválido, versiones no soportadas y sobrees demasiado grandes', () => {
@@ -147,6 +199,41 @@ describe('merge por registro', () => {
     expect(envelopeFingerprint(mergeEnvelopes(b, a).envelope)).toBe(
       envelopeFingerprint(merged.envelope),
     );
+  });
+
+  it('fusiona settingsV2 por LWW independiente del settings v1', () => {
+    const local = settingsEnvelope('dev_A', 300, 20);
+    local.settingsV2 = {
+      updatedAt: 100,
+      values: { readingMode: 'kinetic', readingLayout: 'scroll', wordsPerPage: 350 },
+    };
+    const remote = settingsEnvelope('dev_B', 100, 26);
+    remote.settingsV2 = {
+      updatedAt: 200,
+      values: { readingMode: 'traditional', readingLayout: 'horizontal', wordsPerPage: 600 },
+    };
+
+    for (const merged of [mergeEnvelopes(local, remote), mergeEnvelopes(remote, local)]) {
+      // v1: local gana (300 > 100); v2: remoto gana (200 > 100).
+      expect(merged.envelope.settings?.values.fontSize).toBe(20);
+      expect(merged.syncedSettingsV2).toEqual(remote.settingsV2?.values);
+      expect(merged.envelope.settingsV2).toEqual(remote.settingsV2);
+      expect(merged.changed).toBe(true);
+    }
+
+    const newerV1 = settingsEnvelope('dev_B', 500, 26);
+    newerV1.settingsV2 = {
+      updatedAt: 50,
+      values: { readingMode: 'traditional', readingLayout: 'horizontal', wordsPerPage: 600 },
+    };
+    local.settingsV2 = {
+      updatedAt: 400,
+      values: { readingMode: 'kinetic', readingLayout: 'scroll', wordsPerPage: 350 },
+    };
+    for (const merged of [mergeEnvelopes(local, newerV1), mergeEnvelopes(newerV1, local)]) {
+      expect(merged.envelope.settings?.values.fontSize).toBe(26);
+      expect(merged.syncedSettingsV2).toEqual(local.settingsV2?.values);
+    }
   });
 
   it('propaga un tombstone de cita', () => {
@@ -287,6 +374,7 @@ describe('aplicación local del merge', () => {
   beforeEach(async () => {
     await db.progress.clear();
     await db.quotes.clear();
+    await db.settings.clear();
   });
 
   it('persiste progreso y tombstones en una transacción', async () => {
@@ -304,6 +392,23 @@ describe('aplicación local del merge', () => {
     expect(await db.progress.get('book_2')).toMatchObject({ percentage: 42 });
     expect(await db.quotes.get('q_1')).toMatchObject({ deletedAt: 200 });
     expect(await db.quotes.get('q_2')).toMatchObject({ excerpt: 'Fragmento' });
+  });
+
+  it('aplica las preferencias v2 del sobre remoto', async () => {
+    const local = await loadLocalEnvelope('dev_A', 100);
+    const remote = settingsEnvelope('dev_B', 200, 20);
+    remote.settingsV2 = {
+      updatedAt: 200,
+      values: { readingMode: 'traditional', readingLayout: 'horizontal', wordsPerPage: 700 },
+    };
+
+    await applyMergeResult(mergeEnvelopes(local, remote));
+
+    expect(await getSettings()).toMatchObject({
+      readingMode: 'traditional',
+      readingLayout: 'horizontal',
+      wordsPerPage: 700,
+    });
   });
 
   it('descarta registros malformados antes de escribir en IndexedDB', async () => {

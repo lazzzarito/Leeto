@@ -22,6 +22,7 @@ import type { LeetoBook } from '@/types';
 import BlockView from './BlockView';
 import ReelActionRail from './ReelActionRail';
 import ReelBackdrop from './ReelBackdrop';
+import ReelClipTransition, { type ReelClipDirection } from './ReelClipTransition';
 import StoriesBar from './StoriesBar';
 import type { KineticTextHandle } from './KineticText';
 
@@ -69,7 +70,14 @@ export default function LeetoPlayer({ book }: { book: LeetoBook }) {
   const longPressFiredRef = useRef(false);
   const quoteTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const tapToggleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const previousClipRef = useRef({
+    bookId: book.id,
+    clipIndex: state.clipIndex,
+    // false hasta que exista un clip: la carga del progreso no es un cambio de fragmento.
+    ready: Boolean(clip),
+  });
 
+  const [clipDirection, setClipDirection] = useState<ReelClipDirection | null>(null);
   const [tocOpen, setTocOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState<string>();
@@ -138,6 +146,25 @@ export default function LeetoPlayer({ book }: { book: LeetoBook }) {
       handle.setMarker(activeWordIndex);
     }
   }, [activeWordIndex, reducedMotion, settings.kineticTextEnabled, state.status, clip?.key]);
+
+  // Un único efecto detecta cualquier cambio de clip (gestos, rueda, teclado,
+  // índice, TTS y avance automático). El ref arranca en el índice actual para
+  // no animar ni la apertura del libro ni la hidratación del progreso.
+  useEffect(() => {
+    const previous = previousClipRef.current;
+    const bookChanged = previous.bookId !== book.id;
+    previousClipRef.current = {
+      bookId: book.id,
+      clipIndex: state.clipIndex,
+      ready: bookChanged ? false : Boolean(clip),
+    };
+    if (bookChanged || !previous.ready) {
+      setClipDirection(null);
+      return;
+    }
+    if (previous.clipIndex === state.clipIndex) return;
+    setClipDirection(state.clipIndex > previous.clipIndex ? 'up' : 'down');
+  }, [book.id, state.clipIndex, clip]);
 
   useEffect(
     () => () => {
@@ -315,7 +342,7 @@ export default function LeetoPlayer({ book }: { book: LeetoBook }) {
     clip?.block.type === 'image' && clipDuration > 0
       ? Math.min(1, state.elapsedMs / clipDuration)
       : undefined;
-  const subtitleFontSize = Math.min(26, Math.max(18, settings.fontSize + 2));
+  const subtitleFontSize = settings.modernFontSize;
   const subtitleLineHeight = Math.min(1.6, settings.lineHeight);
 
   return (
@@ -337,7 +364,7 @@ export default function LeetoPlayer({ book }: { book: LeetoBook }) {
         {clip ? `Fragmento ${clip.segmentIndex + 1} de ${clip.segmentCount}.` : ''}
       </p>
 
-      <div className="pt-safe relative z-30 px-4 pb-2">
+      <div className={cn('pt-safe relative z-30 px-4 pb-2', optionalChromeClass)}>
         <StoriesBar percentage={percentage} />
       </div>
 
@@ -399,27 +426,81 @@ export default function LeetoPlayer({ book }: { book: LeetoBook }) {
       </div>
 
       <div className="relative mx-auto flex h-full w-full max-w-md flex-1 md:max-w-3xl">
-        {clip?.block.type === 'image' && (
-          <div
-            key={clip.key}
-            className={cn(
-              'absolute inset-x-0 top-[calc(env(safe-area-inset-top)+6rem)] z-10 flex justify-center px-4 [&_img]:max-h-[36dvh] md:[&_img]:max-h-[52dvh]',
-              !reducedMotion && 'leeto-clip-enter',
-            )}
-          >
-            <div className="w-full max-w-lg">
-              <BlockView
-                block={clip.block}
-                text={clip.text}
-                kineticRef={kineticRef}
-                fontSize={subtitleFontSize}
-                lineHeight={subtitleLineHeight}
-                dimIntensity={settings.focusDimIntensity}
-                kenBurns={!reducedMotion}
-              />
+        <ReelClipTransition
+          direction={clipDirection}
+          animate={!reducedMotion}
+          clipKey={clip?.key}
+        >
+          {clip?.block.type === 'image' && (
+            <div className="absolute inset-x-0 top-[calc(env(safe-area-inset-top)+6rem)] z-10 flex justify-center px-4 [&_img]:max-h-[36dvh] md:[&_img]:max-h-[52dvh]">
+              <div className="w-full max-w-lg">
+                <BlockView
+                  block={clip.block}
+                  text={clip.text}
+                  kineticRef={kineticRef}
+                  fontSize={subtitleFontSize}
+                  lineHeight={subtitleLineHeight}
+                  dimIntensity={settings.focusDimIntensity}
+                  kenBurns={!reducedMotion}
+                />
+              </div>
             </div>
-          </div>
-        )}
+          )}
+
+          {clip && (
+            <div
+              className={cn(
+                'pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+8rem)] z-[15] flex items-center justify-center px-4',
+                clip.block.type === 'image' ? 'top-[52dvh]' : 'top-24',
+              )}
+            >
+              <div className="flex min-h-[9rem] w-full max-w-md flex-col justify-center px-1 py-2 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] md:max-w-2xl">
+                {clip.block.type === 'text' && (
+                  <BlockView
+                    key={clip.key}
+                    block={clip.block}
+                    text={clip.text}
+                    kineticRef={kineticRef}
+                    fontSize={subtitleFontSize}
+                    lineHeight={subtitleLineHeight}
+                    dimIntensity={settings.focusDimIntensity}
+                    kenBurns={!reducedMotion}
+                    variant="subtitle"
+                  />
+                )}
+                <div
+                  className={cn(
+                    'pointer-events-auto mt-3 hidden items-center justify-center gap-4 md:flex',
+                    optionalChromeClass,
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      previous();
+                    }}
+                    aria-label="Fragmento anterior"
+                    className="text-reel flex size-9 items-center justify-center rounded-full hover:bg-white/10"
+                  >
+                    <SkipBack className="size-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      next();
+                    }}
+                    aria-label="Fragmento siguiente"
+                    className="text-reel flex size-9 items-center justify-center rounded-full hover:bg-white/10"
+                  >
+                    <SkipForward className="size-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </ReelClipTransition>
 
         {(state.status === 'paused' || state.status === 'ended') && (
           <button
@@ -446,60 +527,6 @@ export default function LeetoPlayer({ book }: { book: LeetoBook }) {
           </button>
         )}
 
-        {clip && (
-          <div
-            className={cn(
-              'pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+8rem)] z-[15] flex items-center justify-center px-4',
-              clip.block.type === 'image' ? 'top-[52dvh]' : 'top-24',
-            )}
-          >
-            <div className="flex min-h-[9rem] w-full max-w-md flex-col justify-center px-1 py-2 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] md:max-w-2xl">
-              {clip.block.type === 'text' && (
-                <BlockView
-                  key={clip.key}
-                  block={clip.block}
-                  text={clip.text}
-                  kineticRef={kineticRef}
-                  fontSize={subtitleFontSize}
-                  lineHeight={subtitleLineHeight}
-                  dimIntensity={settings.focusDimIntensity}
-                  kenBurns={!reducedMotion}
-                  variant="subtitle"
-                />
-              )}
-              <div
-                className={cn(
-                  'pointer-events-auto mt-3 hidden items-center justify-center gap-4 md:flex',
-                  optionalChromeClass,
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    previous();
-                  }}
-                  aria-label="Fragmento anterior"
-                  className="text-reel flex size-9 items-center justify-center rounded-full hover:bg-white/10"
-                >
-                  <SkipBack className="size-4" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    next();
-                  }}
-                  aria-label="Fragmento siguiente"
-                  className="text-reel flex size-9 items-center justify-center rounded-full hover:bg-white/10"
-                >
-                  <SkipForward className="size-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         <div className={optionalChromeClass}>
           <ReelActionRail
             title={book.title}
@@ -516,7 +543,7 @@ export default function LeetoPlayer({ book }: { book: LeetoBook }) {
       </div>
 
       {clip && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+6.75rem)] z-20 flex justify-center px-4">
+        <div className={cn('pointer-events-none absolute inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+6.75rem)] z-20 flex justify-center px-4', optionalChromeClass)}>
           <div className="w-full max-w-md text-center md:max-w-2xl">
             <Marquee
               text={book.title}

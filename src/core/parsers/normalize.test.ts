@@ -67,4 +67,52 @@ describe('normalizador de contenido', () => {
       '2. Segunda nota.',
     ]);
   });
+
+  it('captura los números de página reales sin mostrarlos en el texto visible', () => {
+    const html = [
+      '<p>Antes del marcador.</p>',
+      '<span epub:type="pagebreak">42</span>',
+      '<p>Después del marcador.</p>',
+      '<p>Otro párrafo de la misma página.</p>',
+      '<span class="pagenum">43</span><span class="pagenum">44</span>',
+      '<p>Último párrafo.</p>',
+    ].join('');
+
+    const blocks = htmlToBlocks(html, () => undefined, makeBlockIdFactory(1));
+
+    expect(blocks.map((block) => (block.type === 'text' ? block.content : ''))).toEqual([
+      'Antes del marcador.',
+      'Después del marcador.',
+      'Otro párrafo de la misma página.',
+      'Último párrafo.',
+    ]);
+    expect(blocks.map((block) => (block.type === 'text' ? block.page : undefined))).toEqual([
+      undefined,
+      42,
+      42,
+      44,
+    ]);
+    expect(blocks.some((block) => block.type === 'text' && /42|43|44/.test(block.content))).toBe(
+      false,
+    );
+  });
+
+  it('trata `pág. N` sin marcado semántico como salto de página', () => {
+    const html = [
+      '<p>Antes.</p>',
+      '<p>pág. 1</p>',
+      '<p>Después.</p>',
+    ].join('');
+
+    const blocks = htmlToBlocks(html, () => undefined, makeBlockIdFactory(1));
+
+    expect(blocks.map((block) => (block.type === 'text' ? block.content : ''))).toEqual([
+      'Antes.',
+      'Después.',
+    ]);
+    expect(blocks.map((block) => (block.type === 'text' ? block.page : undefined))).toEqual([
+      undefined,
+      1,
+    ]);
+  });
 });

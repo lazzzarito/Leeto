@@ -8,6 +8,7 @@ interface ImageBlockProps {
   caption?: string;
   kenBurns: boolean;
   fill?: boolean;
+  className?: string;
 }
 
 export default function ImageBlock({
@@ -16,11 +17,12 @@ export default function ImageBlock({
   caption,
   kenBurns,
   fill = false,
+  className,
 }: ImageBlockProps) {
   const url = useAssetUrl(assetId);
 
   return (
-    <figure className={cn(fill ? 'relative h-full w-full' : 'mx-auto flex w-full max-w-3xl flex-col items-center justify-center gap-3')}>
+    <figure className={cn(fill ? 'relative h-full w-full' : 'mx-auto flex w-full max-w-5xl flex-col items-center justify-center gap-3', className)}>
       {url ? (
         <img
           src={url}

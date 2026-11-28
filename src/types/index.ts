@@ -2,6 +2,12 @@
 
 export type ReadingTheme = 'paper' | 'sepia' | 'graphite' | 'oled';
 
+/** `kinetic` es el lector moderno (valor histórico); `traditional`, el clásico. */
+export type ReadingMode = 'kinetic' | 'traditional';
+
+/** Disposición del lector clásico: desplazamiento vertical u horizontal. */
+export type ReadingLayout = 'scroll' | 'horizontal';
+
 export type PlaybackState =
   | 'idle'
   | 'loading'
@@ -16,7 +22,10 @@ export interface TextBlock {
   type: 'text';
   content: string;
   wordCount: number;
+  /** HTML semántico saneado del bloque; ausente en libros importados antes de esta versión. */
+  html?: string;
   heading?: boolean;
+  headingLevel?: number; // 1..6, para derivar la jerarquía del índice.
   page?: number; // PDF: página de origen (1-based), usada por el índice.
 }
 
@@ -61,6 +70,10 @@ export interface LeetoBook {
   favorite?: boolean;
   chapters: LeetoChapter[];
   toc?: TocEntry[];
+  /** CSS del EPUB, saneado y con ámbito `.leeto-original`. */
+  readingCss?: string;
+  /** Evita reimportar una y otra vez un EPUB sin HTML semántico ni CSS aprovechable. */
+  stylesRefreshedAt?: number;
   totalWordCount: number;
   importedAt: number;
   updatedAt: number;
@@ -126,10 +139,15 @@ export interface AppSettings {
   themeMode?: 'system' | 'manual';
   onboardingCompleted?: boolean;
   fontSize: number;
+  /** Tamaño del lector moderno; por defecto el máximo. No se sincroniza (settings v1 intacto). */
+  modernFontSize: number;
   lineHeight: number;
   wpm: number;
   playbackSpeed: number;
   kineticTextEnabled: boolean;
+  readingMode: ReadingMode;
+  readingLayout: ReadingLayout;
+  wordsPerPage: number; // 150..800
   focusDimIntensity: number; // 0..1
   imageDurationMs: number; // duración base de imágenes antes de aplicar velocidad
   ttsEnabled: boolean;
@@ -139,6 +157,9 @@ export interface AppSettings {
   syncEnabled: boolean;
   /** Solo carpeta local y Google Drive (preparado); WebDAV y OneDrive quedan fuera. */
   syncProvider?: 'local-folder' | 'gdrive';
+  /** Marcas LWW locales de preferencias; no viajan en el sobre. */
+  settingsUpdatedAt?: number;
+  settingsV2UpdatedAt?: number;
 }
 
 /** Preferencias que viajan en el sobre; nunca incluye identidad ni credenciales. */
@@ -158,6 +179,16 @@ export interface SyncSettingsValues {
   scanRoots?: Array<Omit<ScanRoot, 'handle'>>;
 }
 
+/**
+ * Preferencias del lector clásico. Viajan aparte de `settings` (v1) para que
+ * los dispositivos con v0.1.9, que usan allowlist estricta, sigan aceptando el sobre.
+ */
+export interface SyncSettingsV2Values {
+  readingMode: ReadingMode;
+  readingLayout: ReadingLayout;
+  wordsPerPage: number;
+}
+
 export interface SyncEnvelope {
   schemaVersion: 1;
   updatedAt: number;
@@ -170,4 +201,6 @@ export interface SyncEnvelope {
     { id: string; fileName: string; fileSize: number; updatedAt: number }
   >;
   settings?: { updatedAt: number; values: SyncSettingsValues };
+  /** Campo opcional: los clientes antiguos lo ignoran sin rechazar el sobre. */
+  settingsV2?: { updatedAt: number; values: SyncSettingsV2Values };
 }

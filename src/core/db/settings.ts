@@ -1,6 +1,16 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getOrCreateDeviceId } from '@/lib/ids';
-import type { AppSettings, ReadingTheme, ScanRoot } from '@/types';
+import type {
+  AppSettings,
+  ReadingLayout,
+  ReadingMode,
+  ReadingTheme,
+  ScanRoot,
+} from '@/types';
+import {
+  ALLOWED_SYNC_SETTINGS_V2_KEYS,
+  SYNC_SETTINGS_V1_KEYS,
+} from '@/core/sync/syncSettingKeys';
 import { db } from './db';
 
 export function getInitialTheme(): ReadingTheme {
@@ -15,6 +25,9 @@ export function getInitialTheme(): ReadingTheme {
 }
 
 const VALID_THEMES = new Set<ReadingTheme>(['paper', 'sepia', 'graphite', 'oled']);
+const VALID_READING_MODES = new Set<ReadingMode>(['kinetic', 'traditional']);
+const VALID_READING_LAYOUTS = new Set<ReadingLayout>(['scroll', 'horizontal']);
+const LEGACY_LAYOUT_MAP: Record<string, ReadingLayout> = { pages: 'horizontal' };
 const LEGACY_THEME_MAP: Record<string, ReadingTheme> = { amber: 'sepia', eink: 'paper' };
 
 function bounded(value: unknown, min: number, max: number, fallback: number): number {
@@ -36,12 +49,22 @@ export function normalizeSettings(stored?: Partial<AppSettings>): AppSettings {
     readingTheme: VALID_THEMES.has(theme) ? theme : DEFAULT_SETTINGS.readingTheme,
     themeMode: merged.themeMode === 'manual' ? 'manual' : 'system',
     fontSize: bounded(merged.fontSize, 14, 32, DEFAULT_SETTINGS.fontSize),
+    modernFontSize: bounded(merged.modernFontSize, 14, 32, DEFAULT_SETTINGS.modernFontSize),
     lineHeight: bounded(merged.lineHeight, 1.2, 2.2, DEFAULT_SETTINGS.lineHeight),
     wpm: bounded(merged.wpm, 60, 600, DEFAULT_SETTINGS.wpm),
     playbackSpeed: bounded(merged.playbackSpeed, 0.5, 2, DEFAULT_SETTINGS.playbackSpeed),
     focusDimIntensity: bounded(merged.focusDimIntensity, 0, 1, DEFAULT_SETTINGS.focusDimIntensity),
     imageDurationMs: bounded(merged.imageDurationMs, 1000, 30_000, DEFAULT_SETTINGS.imageDurationMs),
     kineticTextEnabled: bool(merged.kineticTextEnabled, DEFAULT_SETTINGS.kineticTextEnabled),
+    readingMode: VALID_READING_MODES.has(merged.readingMode)
+      ? merged.readingMode
+      : DEFAULT_SETTINGS.readingMode,
+    readingLayout: VALID_READING_LAYOUTS.has(merged.readingLayout)
+      ? merged.readingLayout
+      : VALID_READING_LAYOUTS.has(LEGACY_LAYOUT_MAP[merged.readingLayout] ?? '')
+        ? LEGACY_LAYOUT_MAP[merged.readingLayout]
+        : DEFAULT_SETTINGS.readingLayout,
+    wordsPerPage: bounded(merged.wordsPerPage, 150, 800, DEFAULT_SETTINGS.wordsPerPage),
     ttsEnabled: bool(merged.ttsEnabled, DEFAULT_SETTINGS.ttsEnabled),
     syncEnabled: bool(merged.syncEnabled, DEFAULT_SETTINGS.syncEnabled),
     onboardingCompleted:
@@ -57,6 +80,14 @@ export function normalizeSettings(stored?: Partial<AppSettings>): AppSettings {
       merged.reducedMotion === 'on' || merged.reducedMotion === 'off'
         ? merged.reducedMotion
         : 'system',
+    settingsUpdatedAt:
+      typeof merged.settingsUpdatedAt === 'number' && Number.isFinite(merged.settingsUpdatedAt)
+        ? merged.settingsUpdatedAt
+        : undefined,
+    settingsV2UpdatedAt:
+      typeof merged.settingsV2UpdatedAt === 'number' && Number.isFinite(merged.settingsV2UpdatedAt)
+        ? merged.settingsV2UpdatedAt
+        : undefined,
     // Las instalaciones que venían de WebDAV pasan a la carpeta local sin perder ajustes.
     syncProvider:
       merged.syncProvider === 'gdrive' ? 'gdrive' : 'local-folder',
@@ -69,10 +100,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   readingTheme: getInitialTheme(),
   themeMode: 'system',
   fontSize: 20,
+  modernFontSize: 32,
   lineHeight: 1.7,
   wpm: 240,
   playbackSpeed: 1,
   kineticTextEnabled: true,
+  readingMode: 'kinetic',
+  readingLayout: 'scroll',
+  wordsPerPage: 350,
   focusDimIntensity: 0.45,
   imageDurationMs: 6000,
   ttsEnabled: false,
@@ -95,9 +130,30 @@ export async function ensureSettings(): Promise<AppSettings> {
 
 export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
   const current = await getSettings();
-  const next: AppSettings = normalizeSettings({ ...current, ...patch });
+  const changed = Object.keys(patch).filter(
+    (key) =>
+      JSON.stringify(current[key as keyof AppSettings]) !==
+      JSON.stringify(patch[key as keyof AppSettings]),
+  );
+  const now = Date.now();
+  const next: AppSettings = normalizeSettings({
+    ...current,
+    ...patch,
+    ...(changed.some((key) => SYNC_SETTINGS_V1_KEYS.has(key))
+      ? { settingsUpdatedAt: now }
+      : {}),
+    ...(changed.some((key) => ALLOWED_SYNC_SETTINGS_V2_KEYS.has(key))
+      ? { settingsV2UpdatedAt: now }
+      : {}),
+  });
   await db.settings.put(next);
   return next;
+}
+
+/** Escribe preferencias ya fusionadas sin reavivar su marca LWW local. */
+export async function putSyncedSettings(patch: Partial<AppSettings>): Promise<void> {
+  const current = await getSettings();
+  await db.settings.put({ ...current, ...patch });
 }
 
 export async function addScanRoot(root: ScanRoot): Promise<AppSettings> {

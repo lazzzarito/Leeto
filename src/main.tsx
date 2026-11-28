@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles/globals.css';
 import './styles/kinetic.css';
+import './styles/traditional.css';
 
 const container = document.getElementById('root');
 

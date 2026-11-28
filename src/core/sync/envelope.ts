@@ -1,5 +1,8 @@
 import type { AppSettings, LeetoBook, ReadingProgress, SavedQuote, SyncEnvelope } from '@/types';
-import { pickSyncedSettings } from './settingsSync';
+import { pickSyncedSettings, pickSyncedSettingsV2 } from './settingsSync';
+import { ALLOWED_SYNC_SETTINGS_V2_KEYS, SYNC_SETTINGS_V1_KEYS } from './syncSettingKeys';
+
+export { ALLOWED_SYNC_SETTINGS_V2_KEYS };
 
 /** Límites explícitos para no confiar en el tamaño de un archivo remoto o importado. */
 export const MAX_SYNC_TEXT_LENGTH = 10 * 1024 * 1024;
@@ -95,24 +98,14 @@ function hasOnlyValidRecords(
   return records === undefined || Object.values(records).every(isValid);
 }
 
-const ALLOWED_SYNC_SETTINGS_KEYS = new Set([
-  'readingTheme',
-  'themeMode',
-  'fontSize',
-  'lineHeight',
-  'wpm',
-  'playbackSpeed',
-  'kineticTextEnabled',
-  'focusDimIntensity',
-  'imageDurationMs',
-  'ttsEnabled',
-  'ttsVoiceURI',
-  'reducedMotion',
-  'scanRoots',
+const ALLOWED_SYNCED_ROOT_KEYS = new Set([
+  'id', 'name', 'addedAt', 'bookCount', 'totalSize', 'syncedAt', 'origin',
 ]);
 
 function isValidSyncedRoot(value: unknown): boolean {
-  if (!isRecord(value) || 'handle' in value) return false;
+  if (!isRecord(value) || !Object.keys(value).every((key) => ALLOWED_SYNCED_ROOT_KEYS.has(key))) {
+    return false;
+  }
   return (
     isText(value.id) &&
     isText(value.name, MAX_FIELD_LENGTH) &&
@@ -129,11 +122,28 @@ function isValidSyncedRoot(value: unknown): boolean {
 
 function isValidSettingsPayload(value: unknown): boolean {
   if (!isRecord(value) || !isNumber(value.updatedAt) || !isRecord(value.values)) return false;
-  if (!Object.keys(value.values).every((key) => ALLOWED_SYNC_SETTINGS_KEYS.has(key))) return false;
+  if (!Object.keys(value.values).every((key) => SYNC_SETTINGS_V1_KEYS.has(key))) return false;
   const roots = value.values.scanRoots;
   return (
     roots === undefined ||
     (Array.isArray(roots) && roots.length <= MAX_RECORDS && roots.every(isValidSyncedRoot))
+  );
+}
+
+export function isValidSettingsV2Payload(value: unknown): boolean {
+  if (!isRecord(value) || !isNumber(value.updatedAt) || !isRecord(value.values)) return false;
+  if (!Object.keys(value.values).every((key) => ALLOWED_SYNC_SETTINGS_V2_KEYS.has(key))) {
+    return false;
+  }
+  const { readingMode, readingLayout, wordsPerPage } = value.values;
+  return (
+    (readingMode === undefined || readingMode === 'kinetic' || readingMode === 'traditional') &&
+    (readingLayout === undefined ||
+      readingLayout === 'scroll' ||
+      readingLayout === 'horizontal' ||
+      readingLayout === 'pages') &&
+    (wordsPerPage === undefined ||
+      (isNumber(wordsPerPage) && wordsPerPage >= 150 && wordsPerPage <= 800))
   );
 }
 
@@ -185,7 +195,14 @@ export function buildEnvelope({
         },
       ]),
     ),
-    settings: { updatedAt, values: pickSyncedSettings(settings) },
+    settings: {
+      updatedAt: settings.settingsUpdatedAt ?? updatedAt,
+      values: pickSyncedSettings(settings),
+    },
+    settingsV2: {
+      updatedAt: settings.settingsV2UpdatedAt ?? updatedAt,
+      values: pickSyncedSettingsV2(settings),
+    },
   };
 }
 
@@ -219,7 +236,8 @@ export function parseEnvelope(text: string): SyncEnvelope {
     (parsed.libraryRefs !== undefined &&
       (!isBoundedRecord(parsed.libraryRefs) ||
         !hasOnlyValidRecords(parsed.libraryRefs, isValidLibraryRef))) ||
-    (parsed.settings !== undefined && !isValidSettingsPayload(parsed.settings))
+    (parsed.settings !== undefined && !isValidSettingsPayload(parsed.settings)) ||
+    (parsed.settingsV2 !== undefined && !isValidSettingsV2Payload(parsed.settingsV2))
   ) {
     throw new Error('Sobre de sincronización inválido o de versión no soportada');
   }

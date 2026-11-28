@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { booksRepo } from '@/core/db/repositories';
 import { updateSettings, useSettings } from '@/core/db/settings';
 import { listVoices } from '@/core/tts/driver';
+import { ReadingLayoutField, ReadingModeField, WordsPerPageField } from './ReadingModeFields';
 import { useTheme } from '@/hooks/useTheme';
 import { cn } from '@/lib/cn';
 import type { AppSettings, LeetoBook } from '@/types';
@@ -94,7 +95,7 @@ export default function ReadingSettingsSections({
   const settings = useSettings();
   const { theme, setTheme, themeMode, setThemeMode, themes } = useTheme();
   const availableVoices = voices ?? listVoices();
-  const [openSection, setOpenSection] = useState<string | undefined>('ritmo');
+  const [openSection, setOpenSection] = useState<string | undefined>('modo');
   const accordion = (id: string) => ({
     open: openSection === id,
     // Los eventos `toggle` de al cerrar otra sección no deben borrar la nueva apertura.
@@ -102,8 +103,23 @@ export default function ReadingSettingsSections({
       setOpenSection((current) => (next ? id : current === id ? undefined : current)),
   });
 
+  const isTraditional = settings.readingMode === 'traditional';
+  const editorFontSize = isTraditional ? settings.fontSize : settings.modernFontSize;
+
   return (
     <div className="space-y-3">
+      <SettingsSection {...accordion('modo')} title="Modo de lectura" description="Moderno (principal) o clásico (opcional)">
+        <div className="flex flex-col gap-4">
+          <ReadingModeField />
+          {isTraditional && (
+            <>
+              <ReadingLayoutField />
+              {settings.readingLayout === 'horizontal' && <WordsPerPageField />}
+            </>
+          )}
+        </div>
+      </SettingsSection>
+
       <SettingsSection {...accordion('ritmo')} title="Ritmo" description="Velocidad y duración de cada fragmento">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <Field label="Velocidad">
@@ -144,13 +160,19 @@ export default function ReadingSettingsSections({
 
       <SettingsSection {...accordion('texto')} title="Texto" description="Tamaño y separación de líneas">
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Tamaño" value={`${settings.fontSize} px`}>
+          <Field
+            label="Tamaño"
+            value={`${editorFontSize} px · ${isTraditional ? 'clásico' : 'moderno'}`}
+          >
             <input
               type="range"
               min={14}
               max={32}
-              value={settings.fontSize}
-              onChange={(event) => void updateSettings({ fontSize: Number(event.target.value) })}
+              value={editorFontSize}
+              onChange={(event) => {
+                const value = Number(event.target.value);
+                void updateSettings(isTraditional ? { fontSize: value } : { modernFontSize: value });
+              }}
               className={RANGE_CLASS}
             />
           </Field>
@@ -203,14 +225,16 @@ export default function ReadingSettingsSections({
             </select>
           </Field>
         </div>
-        <label className="text-muted-foreground mt-4 flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={settings.kineticTextEnabled}
-            onChange={(event) => void updateSettings({ kineticTextEnabled: event.target.checked })}
-          />
-          Resaltar la palabra activa
-        </label>
+        {!isTraditional && (
+          <label className="text-muted-foreground mt-4 flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={settings.kineticTextEnabled}
+              onChange={(event) => void updateSettings({ kineticTextEnabled: event.target.checked })}
+            />
+            Resaltar la palabra activa
+          </label>
+        )}
       </SettingsSection>
 
       <SettingsSection {...accordion('voz')} title="Voz" description="Lectura en voz alta del dispositivo">

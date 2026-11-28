@@ -41,6 +41,8 @@ export interface ParseResult {
   coverAssetId?: string;
   chapters: LeetoChapter[];
   toc?: TocEntry[];
+  /** CSS sin sanear; se sanea en el hilo principal antes de persistir. */
+  readingCss?: string;
   assets: RawAsset[];
   totalWordCount: number;
 }

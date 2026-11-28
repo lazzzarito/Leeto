@@ -3,7 +3,9 @@ import { booksRepo, progressRepo } from '@/core/db/repositories';
 import { useSettings } from '@/core/db/settings';
 import { resolveReadingStatus } from '@/core/library/views';
 import { createPlayerClock } from '@/core/player/clock';
+import { getImageDuration } from '@/core/player/duration';
 import { saveQuoteForClip } from '@/core/player/quotes';
+import { isNativeAudioAvailable } from '@/core/tts/nativeAudio';
 import { notifyLocalSyncChange } from '@/core/sync/scheduler';
 import {
   buildClips,
@@ -201,11 +203,37 @@ export function usePlayer(book?: LeetoBook) {
   }, [settings.imageDurationMs]);
 
   useEffect(() => {
-    if (state.status !== 'playing') return;
+    // El lector clásico no avanza solo: la voz mueve el fragmento al terminar.
+    if (state.status !== 'playing' || settings.readingMode === 'traditional') return;
     const clock = createPlayerClock((deltaMs) => dispatch({ type: 'tick', deltaMs }));
     clock.start();
     return () => clock.stop();
-  }, [state.status]);
+  }, [state.status, settings.readingMode]);
+
+  // En modo clásico no hay reloj de texto, pero una imagen no puede bloquear
+  // la voz: se muestra durante su duración y se pasa al siguiente fragmento.
+  useEffect(() => {
+    // En Android el servicio nativo ya reserva este intervalo como silencio,
+    // pero solo cuando la voz está activa: sin ella este temporizador manda.
+    if (isNativeAudioAvailable() && settings.ttsEnabled) return;
+    if (settings.readingMode !== 'traditional' || state.status !== 'playing') return;
+    const clip = state.clips[state.clipIndex];
+    if (!clip || clip.block.type !== 'image') return;
+    const timer = window.setTimeout(() => {
+      const current = stateRef.current;
+      if (current.clipIndex >= current.clips.length - 1) dispatch({ type: 'pause' });
+      else dispatch({ type: 'next' });
+    }, getImageDuration(settings.imageDurationMs ?? 6000, state.speed));
+    return () => window.clearTimeout(timer);
+  }, [
+    settings.readingMode,
+    settings.imageDurationMs,
+    settings.ttsEnabled,
+    state.speed,
+    state.status,
+    state.clipIndex,
+    state.clips,
+  ]);
 
   // Latido periódico: si el proceso muere antes del siguiente cambio de clip,
   // la posición audible más reciente ya está persistida.
@@ -262,6 +290,12 @@ export function usePlayer(book?: LeetoBook) {
     dispatch({ type: stateRef.current.status === 'playing' ? 'pause' : 'play' });
   }, []);
   const next = useCallback(() => dispatch({ type: 'next' }), []);
+  /** Avance de la voz en modo clásico: para al llegar al último fragmento. */
+  const nextOrPause = useCallback(() => {
+    const current = stateRef.current;
+    if (current.clipIndex >= current.clips.length - 1) dispatch({ type: 'pause' });
+    else dispatch({ type: 'next' });
+  }, []);
   const previous = useCallback(() => dispatch({ type: 'previous' }), []);
   const seekTo = useCallback((clipIndex: number, elapsedMs = 0) => {
     dispatch({ type: 'seek', clipIndex, elapsedMs });
@@ -290,6 +324,7 @@ export function usePlayer(book?: LeetoBook) {
     pause,
     toggle,
     next,
+    nextOrPause,
     previous,
     seekTo,
     alignPlayhead,

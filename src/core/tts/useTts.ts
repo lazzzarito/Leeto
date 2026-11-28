@@ -15,6 +15,8 @@ interface UseTtsOptions {
   voiceURI?: string;
   lang?: string;
   onBoundary: (elapsedMs: number) => void;
+  /** Solo en el lector clásico: el fragmento avanza cuando termina la voz. */
+  onClipEnd?: () => void;
   onError?: (message: string) => void;
 }
 
@@ -29,6 +31,7 @@ export function useTts({
   voiceURI,
   lang,
   onBoundary,
+  onClipEnd,
   onError,
 }: UseTtsOptions) {
   const sessionRef = useRef<TtsSession | undefined>(undefined);
@@ -92,9 +95,24 @@ export function useTts({
         setLastError(message);
         onError?.(message);
       },
+      onEnd: () => {
+        if (currentKeyRef.current === key) onClipEnd?.();
+      },
     });
     sessionRef.current = session;
-  }, [enabled, clip?.key, clipIndex, status, wpm, speed, voiceURI, lang, onBoundary, onError]);
+  }, [
+    enabled,
+    clip?.key,
+    clipIndex,
+    status,
+    wpm,
+    speed,
+    voiceURI,
+    lang,
+    onBoundary,
+    onClipEnd,
+    onError,
+  ]);
 
   useEffect(() => () => sessionRef.current?.cancel(), []);
 

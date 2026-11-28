@@ -72,6 +72,60 @@ describe('ensureToc', () => {
 
     expect(flattenToc(toc).map((entry) => entry.id)).toEqual(['seccion', 'sub']);
   });
+
+  it('añade capítulos que el TOC explícito no cubre', () => {
+    const toc = ensureToc({
+      chapters,
+      toc: [{ id: 'solo', title: 'Solo capítulo 1', chapterIndex: 0, children: [] }],
+    });
+
+    expect(flattenToc(toc).map((entry) => entry.id)).toEqual(['solo', 'toc_chapter_1']);
+  });
+
+  it('deriva jerarquía de encabezados cuando el parser no entrega TOC', () => {
+    const withHeadings: LeetoChapter[] = [
+      {
+        index: 0,
+        title: 'Capítulo 1',
+        blocks: [
+          { id: 'h1', type: 'text', content: 'Inicio', wordCount: 1, heading: true, headingLevel: 1 },
+          { id: 'h2', type: 'text', content: 'Detalle', wordCount: 1, heading: true, headingLevel: 2 },
+          { id: 'h3', type: 'text', content: 'Más detalle', wordCount: 2, heading: true, headingLevel: 3 },
+        ],
+      },
+    ];
+
+    expect(ensureToc({ chapters: withHeadings })[0]?.children).toMatchObject([
+      {
+        id: 'toc_h_h1',
+        children: [{ id: 'toc_h_h2', children: [{ id: 'toc_h_h3' }] }],
+      },
+    ]);
+  });
+
+  it('no repite ids derivados de capítulos', () => {
+    const toc = ensureToc({
+      chapters,
+      toc: [{ id: 'toc_chapter_0', title: 'Uno', chapterIndex: 0, children: [] }],
+    });
+
+    expect(flattenToc(toc).map((entry) => entry.id)).toEqual([
+      'toc_chapter_0',
+      'toc_chapter_1',
+    ]);
+  });
+
+  it('evita ids repetidos en entradas con el mismo id', () => {
+    const toc = ensureToc({
+      chapters,
+      toc: [
+        { id: 'igual', title: 'Uno', chapterIndex: 0, children: [] },
+        { id: 'igual', title: 'Dos', chapterIndex: 1, children: [] },
+      ],
+    });
+
+    expect(flattenToc(toc).map((entry) => entry.id)).toEqual(['igual', 'igual_2']);
+  });
 });
 
 describe('resolución TOC ↔ reproductor', () => {
@@ -102,5 +156,46 @@ describe('resolución TOC ↔ reproductor', () => {
     const path = findActiveTocPath(nested, clips[0]);
 
     expect(path.map((entry) => entry.id)).toEqual(['parte', 'seccion']);
+  });
+
+  it('no resalta una sección cuyo bloque todavía no se ha leído', () => {
+    const path = findActiveTocPath(nested, clips[0], chapters);
+
+    expect(path.map((entry) => entry.id)).toEqual(['parte']);
+  });
+
+  it('resalta la sección más profunda ya empezada', () => {
+    const tree: TocEntry[] = [
+      {
+        id: 'raiz', title: 'Raíz', chapterIndex: 0, children: [
+          { id: 'antes', title: 'Antes', chapterIndex: 0, blockId: 'b_001', children: [] },
+          { id: 'despues', title: 'Después', chapterIndex: 0, blockId: 'b_002', children: [] },
+        ],
+      },
+    ];
+
+    expect(findActiveTocPath(tree, clips[0], chapters).map((entry) => entry.id)).toEqual([
+      'raiz',
+      'antes',
+    ]);
+  });
+
+  it('elige el descendiente cuando padre e hijo apuntan al mismo bloque', () => {
+    const shared: TocEntry[] = [
+      {
+        id: 'padre',
+        title: 'Padre',
+        chapterIndex: 1,
+        blockId: 'b_003',
+        children: [
+          { id: 'hijo', title: 'Hijo', chapterIndex: 1, blockId: 'b_003', children: [] },
+        ],
+      },
+    ];
+
+    expect(findActiveTocPath(shared, clips[2]).map((entry) => entry.id)).toEqual([
+      'padre',
+      'hijo',
+    ]);
   });
 });

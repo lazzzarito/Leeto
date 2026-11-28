@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { getTextDuration } from '@/core/player/duration';
+import { getImageDuration, getTextDuration } from '@/core/player/duration';
 import type { PlayerClip } from '@/core/player/state';
 import type { PlaybackState } from '@/types';
 import { getSpeechRate } from './rate';
@@ -15,6 +15,7 @@ interface UseNativeAudioOptions {
   status: PlaybackState;
   wpm: number;
   speed: number;
+  imageDurationMs: number;
   lang: string;
   title?: string;
   coverDataUrl?: string | null;
@@ -41,6 +42,7 @@ export function useNativeAudio({
   status,
   wpm,
   speed,
+  imageDurationMs,
   lang,
   title,
   coverDataUrl,
@@ -147,8 +149,15 @@ export function useNativeAudio({
   useEffect(() => {
     if (!available || !enabled) return;
     const entries = clips
-      .map((item, index) => ({ text: item.text, index }))
-      .filter((item) => item.text.trim().length > 0);
+      .map((item, index) => ({
+        text: item.text,
+        index,
+        // Las imágenes son intervalos mudos: el servicio nativo respeta su
+        // duración para que la voz no se salte el bloque visual.
+        durationMs:
+          item.block.type === 'image' ? getImageDuration(imageDurationMs, speed) : 0,
+      }))
+      .filter((item) => item.text.trim().length > 0 || item.durationMs > 0);
     // Sin clips no hay contexto de libro: reconfigurar aquí borraría el título
     // y el idioma de la notificación mientras la voz sigue sonando.
     if (entries.length === 0) return;
@@ -156,6 +165,7 @@ export function useNativeAudio({
       .configure({
         chunks: entries.map((item) => item.text),
         clipIndices: entries.map((item) => item.index),
+        durationsMs: entries.map((item) => item.durationMs),
         title: title ?? 'Leeto',
         subtitle: '',
         index: clipIndex,
@@ -167,7 +177,7 @@ export function useNativeAudio({
     // clipIndex se lee aquí solo al configurar un libro nuevo; los saltos se
     // envían con play() y no deben reiniciar la cola de voz.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [available, enabled, clips, wpm, speed, lang, title, bookId]);
+  }, [available, enabled, clips, wpm, speed, imageDurationMs, lang, title, bookId]);
 
   // `undefined` = aún no hay libro: no tocamos la portada que el servicio ya
   // tiene, para que sobreviva a cambios de Activity.

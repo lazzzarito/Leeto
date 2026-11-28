@@ -16,6 +16,7 @@ interface LeetoAudioPlugin {
   configure(options: {
     chunks: string[];
     clipIndices: number[];
+    durationsMs?: number[];
     title: string;
     subtitle: string;
     index: number;

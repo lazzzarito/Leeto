@@ -1,0 +1,93 @@
+/* Lector clásico: resaltado suave al saltar por el índice. */
+
+@keyframes leeto-traditional-highlight {
+  0% {
+    background-color: transparent;
+  }
+  25% {
+    background-color: hsl(var(--reader-highlight) / 0.16);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.traditional-highlight {
+  border-radius: 0.35em;
+  animation: leeto-traditional-highlight 700ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .traditional-highlight {
+    animation: none;
+  }
+}
+
+/* Capa tipográfica del libro: el tema de la app sigue mandando en color y fondo. */
+.leeto-original {
+  text-align: justify;
+  hyphens: auto;
+  overflow-wrap: break-word;
+  orphans: 2;
+  widows: 2;
+}
+
+.leeto-original.leeto-original {
+  color: hsl(var(--reader-fg));
+  background: transparent;
+}
+
+.leeto-original p {
+  margin: 0 0 1em;
+  text-indent: 1.2em;
+}
+
+.leeto-original h1,
+.leeto-original h2,
+.leeto-original h3,
+.leeto-original h4,
+.leeto-original h5,
+.leeto-original h6 {
+  margin: 1.6em 0 0.7em;
+  line-height: 1.2;
+  text-align: left;
+  text-indent: 0;
+  font-weight: 700;
+}
+
+.leeto-original blockquote {
+  margin: 1.2em 0;
+  padding-left: 1em;
+  border-left: 2px solid hsl(var(--reader-fg) / 0.25);
+  font-style: italic;
+  text-indent: 0;
+}
+
+.leeto-original ul,
+.leeto-original ol {
+  margin: 0 0 1em;
+  padding-left: 1.5em;
+  text-indent: 0;
+}
+
+.leeto-original figure,
+.leeto-original img {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.leeto-original figure img {
+  max-width: 100%;
+  max-height: 70dvh;
+  height: auto;
+}
+
+.leeto-original pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.leeto-original table {
+  width: 100%;
+  border-collapse: collapse;
+}

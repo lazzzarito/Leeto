@@ -1,5 +1,10 @@
 import { normalizeSettings } from '@/core/db/settings';
-import type { AppSettings, ScanRoot, SyncSettingsValues } from '@/types';
+import type {
+  AppSettings,
+  ScanRoot,
+  SyncSettingsV2Values,
+  SyncSettingsValues,
+} from '@/types';
 
 /** Serializa solo preferencias; nunca deviceId, credenciales ni handles de directorio. */
 export function pickSyncedSettings(settings: AppSettings): SyncSettingsValues {
@@ -54,4 +59,30 @@ export function mergeSyncedSettings(
   }
 
   return { ...pickSyncedSettings(normalized), scanRoots: mergedRoots };
+}
+
+/** Preferencias del lector clásico: viajan en `settingsV2`, no en el sobre v1. */
+export function pickSyncedSettingsV2(settings: AppSettings): SyncSettingsV2Values {
+  return {
+    readingMode: settings.readingMode,
+    readingLayout: settings.readingLayout,
+    wordsPerPage: settings.wordsPerPage,
+  };
+}
+
+/** Fusiona preferencias v2 remotas con la misma normalización que el sobre v1. */
+export function mergeSyncedSettingsV2(
+  local: AppSettings,
+  incoming: SyncSettingsV2Values,
+): Partial<AppSettings> {
+  const normalized = normalizeSettings({
+    ...local,
+    ...incoming,
+    id: 'singleton',
+    deviceId: local.deviceId,
+    syncEnabled: local.syncEnabled,
+    syncProvider: local.syncProvider,
+  });
+
+  return pickSyncedSettingsV2(normalized);
 }

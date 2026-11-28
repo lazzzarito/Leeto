@@ -26,6 +26,33 @@ function decodeZipText(bytes: Uint8Array): string {
   return new TextDecoder('utf-8').decode(bytes);
 }
 
+const MAX_READING_CSS_CHARS = 200_000;
+
+/** CSS del EPUB declarado en el manifest; se sanea después en el hilo principal. */
+async function collectReadingCss(
+  zip: JSZip,
+  manifest: Map<string, ManifestItem>,
+  opfPath: string,
+): Promise<string> {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  let total = 0;
+  for (const item of manifest.values()) {
+    if (!/text\/css/i.test(item.mediaType) && !/\.css$/i.test(item.href)) continue;
+    const path = resolveRelativePath(opfPath, item.href);
+    if (seen.has(path)) continue;
+    seen.add(path);
+    const file = zip.file(path);
+    if (!file) continue;
+    const css = decodeZipText(await file.async('uint8array'));
+    const remaining = MAX_READING_CSS_CHARS - total;
+    if (remaining <= 0) break;
+    parts.push(css.slice(0, remaining));
+    total += Math.min(css.length, remaining);
+  }
+  return parts.join('\n');
+}
+
 function extractHeading(html: string): string {
   const heading = /<\s*h[1-3]\b[^>]*>([\s\S]*?)<\s*\/\s*h[1-3]\s*>/i.exec(html);
   if (heading?.[1]) {
@@ -115,14 +142,24 @@ function comparable(text: string): string {
     .slice(0, 80);
 }
 
+/** Texto que sigue a un ancla vacía (`<a id="x"></a>Siguiente...`). */
+function textAfterAnchor(html: string, fragment: string): string {
+  const escaped = fragment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`\\bid\\s*=\\s*(["'])${escaped}\\1`, 'i');
+  const match = pattern.exec(html);
+  if (!match) return '';
+  const after = html.slice(match.index + match[0].length, match.index + match[0].length + 600);
+  return decodeEntities(after.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
 /** Une el fragmento del TOC con el bloque real generado a partir del XHTML. */
 function findAnchorBlockId(
   html: string,
   fragment: string,
   blocks: LeetoBlock[],
 ): string | undefined {
-  const heading = comparable(textInsideElement(html, fragment));
   const first = blocks[0]?.id;
+  const heading = comparable(textInsideElement(html, fragment) || textAfterAnchor(html, fragment));
   if (!heading) return first;
   const match = blocks.find(
     (block) => block.type === 'text' && comparable(block.content).includes(heading),
@@ -268,6 +305,7 @@ export async function parseEpub(
 
   const coverPath = coverItem ? resolveRelativePath(opfPath, coverItem.href) : undefined;
   const coverAssetId = coverPath ? await ensureAsset(coverPath, 'cover') : undefined;
+  let readingCss = await collectReadingCss(zip, manifest, opfPath);
 
   onProgress({ stage: 'parsing', percent: 25, message: 'Leyendo el índice de capítulos' });
 
@@ -343,6 +381,11 @@ export async function parseEpub(
     if (html.length > PARSE_LIMITS.maxHtmlCharsPerChapter) {
       throw new ParseError('Un capítulo del EPUB es demasiado extenso.', 'UNKNOWN');
     }
+    for (const style of html.matchAll(/<\s*style\b[^>]*>([\s\S]*?)<\s*\/\s*style\s*>/gi)) {
+      const remaining = MAX_READING_CSS_CHARS - readingCss.length;
+      if (remaining <= 0) break;
+      readingCss += `${style[1]?.slice(0, remaining) ?? ''}\n`;
+    }
 
     onProgress({ stage: 'extracting-assets', percent: 70, message: 'Extrayendo imágenes' });
     for (const reference of extractImageReferences(html)) {
@@ -398,6 +441,7 @@ export async function parseEpub(
     ...(coverAssetId ? { coverAssetId } : {}),
     chapters,
     ...(toc.length > 0 ? { toc } : {}),
+    ...(readingCss.trim() ? { readingCss } : {}),
     assets,
     totalWordCount,
   };

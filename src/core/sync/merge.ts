@@ -1,4 +1,10 @@
-import type { ReadingProgress, SavedQuote, SyncEnvelope, SyncSettingsValues } from '@/types';
+import type {
+  ReadingProgress,
+  SavedQuote,
+  SyncEnvelope,
+  SyncSettingsV2Values,
+  SyncSettingsValues,
+} from '@/types';
 
 type LibraryRef = NonNullable<SyncEnvelope['libraryRefs']>[string];
 
@@ -13,6 +19,7 @@ export interface MergeResult {
   quotes: SavedQuote[];
   libraryRefs: Record<string, LibraryRef>;
   syncedSettings?: SyncSettingsValues;
+  syncedSettingsV2?: SyncSettingsV2Values;
   /** true si el merge cambió algún registro respecto al sobre local. */
   changed: boolean;
 }
@@ -36,6 +43,7 @@ export function envelopeFingerprint(envelope: SyncEnvelope): string {
     quotes: envelope.quotes ?? {},
     libraryRefs: envelope.libraryRefs ?? {},
     settings: envelope.settings ?? {},
+    settingsV2: envelope.settingsV2 ?? {},
   });
 }
 
@@ -46,6 +54,7 @@ export function recordsFingerprint(envelope: SyncEnvelope): string {
     quotes: envelope.quotes ?? {},
     libraryRefs: envelope.libraryRefs ?? {},
     settings: envelope.settings ?? {},
+    settingsV2: envelope.settingsV2 ?? {},
   });
 }
 
@@ -125,6 +134,11 @@ export function mergeEnvelopes(local: SyncEnvelope, remote: SyncEnvelope): Merge
     (remote.settings?.updatedAt ?? 0) > (local.settings?.updatedAt ?? 0)
       ? remote.settings
       : local.settings;
+  // LWW independiente: la fecha de `settings` (v1) no decide la de `settingsV2`.
+  const settingsV2 =
+    (remote.settingsV2?.updatedAt ?? 0) > (local.settingsV2?.updatedAt ?? 0)
+      ? remote.settingsV2
+      : local.settingsV2;
   const envelope: SyncEnvelope = {
     schemaVersion: 1,
     updatedAt: Math.max(local.updatedAt, remote.updatedAt),
@@ -134,6 +148,7 @@ export function mergeEnvelopes(local: SyncEnvelope, remote: SyncEnvelope): Merge
     quotes: Object.fromEntries(quotes.map((item) => [item.id, item])),
     libraryRefs,
     settings,
+    settingsV2,
   };
 
   return {
@@ -142,6 +157,7 @@ export function mergeEnvelopes(local: SyncEnvelope, remote: SyncEnvelope): Merge
     quotes,
     libraryRefs,
     syncedSettings: settings?.values,
+    syncedSettingsV2: settingsV2?.values,
     changed: recordsFingerprint(local) !== recordsFingerprint(envelope),
   };
 }

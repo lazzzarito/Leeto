@@ -71,6 +71,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     status: player.state.status,
     wpm: player.state.wpm,
     speed: player.state.speed,
+    imageDurationMs: settings.imageDurationMs ?? 6000,
     lang: audioBook?.language || 'es-ES',
     title: audioBook?.title,
     coverDataUrl,
@@ -91,6 +92,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     voiceURI: settings.ttsVoiceURI,
     lang: book?.language || 'es-ES',
     onBoundary,
+    onClipEnd: settings.readingMode === 'traditional' ? player.nextOrPause : undefined,
   });
 
   const value = useMemo<PlayerApi>(

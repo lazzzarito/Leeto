@@ -177,14 +177,24 @@ function extractElements(
   );
 }
 
-function removeRanges(html: string, ranges: HtmlRange[]): string {
+function replaceRanges(
+  html: string,
+  ranges: Array<HtmlRange & { replacement: string }>,
+): string {
   let result = html;
   for (const range of [...ranges].sort((a, b) => b.start - a.start)) {
     if (range.start >= 0 && range.end > range.start) {
-      result = result.slice(0, range.start) + result.slice(range.end);
+      result = result.slice(0, range.start) + range.replacement + result.slice(range.end);
     }
   }
   return result;
+}
+
+function removeRanges(html: string, ranges: HtmlRange[]): string {
+  return replaceRanges(
+    html,
+    ranges.map((range) => ({ ...range, replacement: '' })),
+  );
 }
 
 function hasClass(attributes: string, names: RegExp): boolean {
@@ -215,6 +225,15 @@ function isPageNumber(attributes: string): boolean {
     /(?:epub:type|role)\s*=\s*["'][^"']*\bpagebreak\b[^"']*["']/i.test(attributes) ||
     hasClass(attributes, /\b(?:pagenum|page-number|pagebreak|pagination|folio)\b/i)
   );
+}
+
+// Marcadores internos: no se muestran, pero permiten numerar los bloques posteriores.
+const PAGE_MARKER_START = '\u0002';
+const PAGE_MARKER_END = '\u0004';
+const PAGE_MARKER_SPLIT = /(\u0002PAGE\d+\u0004)/;
+
+function pageMarker(page: number): string {
+  return `${PAGE_MARKER_START}PAGE${page}${PAGE_MARKER_END}`;
 }
 
 export interface HtmlBlocksResult {
@@ -250,7 +269,14 @@ export function htmlToBlocksWithNotes(
       const label = htmlToPlainText(inner).trim();
       const href = readAttribute(attributes, 'href');
       if (href?.startsWith('#')) {
-        refLabels.set(decodeURIComponent(href.slice(1)).trim(), label);
+        const fragment = href.slice(1);
+        let key = fragment;
+        try {
+          key = decodeURIComponent(fragment);
+        } catch {
+          // Un `%` mal formado no debe abortar la importación de todo el libro.
+        }
+        refLabels.set(key.trim(), label);
       }
       return '';
     },
@@ -265,14 +291,39 @@ export function htmlToBlocksWithNotes(
     },
   );
 
-  const pageNumbers = extractElements(
+  const markedPageNumbers = extractElements(
     cleaned,
     ['span', 'p', 'div', 'a', 'b', 'i'],
     (attributes) => isPageNumber(attributes),
   );
-  cleaned = removeRanges(
+  // Algunos EPUB antiguos escriben la foliación como texto (`pág. 12`) sin
+  // clase ni rol semántico: también es un marcador, no parte de la lectura.
+  const literalPageNumbers = extractElements(cleaned, ['p', 'span', 'div'], () => true).filter(
+    ({ inner }) => /^(?:p[áa]g\.?|p\.)\s*\d+$/i.test(htmlToPlainText(inner).trim()),
+  );
+  const pageNumbers = [
+    ...markedPageNumbers,
+    ...literalPageNumbers.filter(
+      (item) =>
+        !markedPageNumbers.some(
+          (marked) => marked.start === item.start && marked.end === item.end,
+        ),
+    ),
+  ];
+  cleaned = replaceRanges(
     cleaned,
-    pageNumbers.map(({ start, end }) => ({ start, end })),
+    pageNumbers.map(({ start, end, inner }) => {
+      const label = htmlToPlainText(inner)
+        .trim()
+        .replace(/^(?:p[áa]g\.?|p\.)\s*/i, '');
+      const page = /^\d+$/.test(label) ? Number(label) : undefined;
+      const valid = page !== undefined && Number.isSafeInteger(page) && page > 0;
+      return {
+        start,
+        end,
+        replacement: valid && page !== undefined ? pageMarker(page) : '',
+      };
+    }),
   );
 
   const blocks = blocksFromHtml(cleaned, resolveAsset, nextId);
@@ -289,6 +340,7 @@ export function htmlToBlocksWithNotes(
       type: 'text',
       content,
       wordCount: countWords(content),
+      html: definition.inner.trim(),
     });
   });
 
@@ -309,6 +361,22 @@ function blocksFromHtml(
   resolveAsset: (src: string) => string | undefined,
   nextId: () => string,
 ): LeetoBlock[] {
+  // Fragmentos originales indexados por texto normalizado: el lector clásico
+  // los usa para recuperar negrita, listas, citas y encabezados. Se indexan
+  // primero los elementos de bloque internos y los contenedores solo como
+  // fallback, para no perder el marcado cuando hay `<div>` anidados.
+  const fragments = new Map<string, string>();
+  const fragmentTags = [
+    'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'pre', 'td', 'th',
+    'div', 'section', 'article',
+  ];
+  for (const tag of fragmentTags) {
+    for (const element of extractElements(html, [tag], () => true)) {
+      const key = htmlToPlainText(element.inner).replace(/\s+/g, ' ').trim();
+      if (key && !fragments.has(key)) fragments.set(key, element.inner.trim());
+    }
+  }
+
   const images: ImageReference[] = [];
   const marked = html.replace(/<\s*img\b[^>]*>/gi, (tag) => {
     const src = readAttribute(tag, 'src');
@@ -321,12 +389,14 @@ function blocksFromHtml(
   // Los encabezados se marcan antes de convertir a texto para conservar su naturaleza.
   const withHeadings = marked.replace(
     /<\s*(h[1-6])\b[^>]*>([\s\S]*?)<\s*\/\s*\1\s*>/gi,
-    (_match, _tag: string, inner: string) => `\u0001${inner}\u0003\n`,
+    (_match, tag: string, inner: string) =>
+      `\u0001${tag.slice(1)}:${inner}\u0003\n`,
   );
 
   const text = htmlToPlainText(withHeadings);
   const parts = text.split(/(\u0000IMG\d+\u0000)/);
   const blocks: LeetoBlock[] = [];
+  let currentPage: number | undefined;
 
   for (const part of parts) {
     const imageMatch = /^\u0000IMG(\d+)\u0000$/.exec(part.trim());
@@ -344,19 +414,31 @@ function blocksFromHtml(
       continue;
     }
 
-    for (const paragraph of part.split(/\n+/)) {
-      const content = paragraph.trim();
-      if (!content) continue;
-      const heading = content.includes('\u0001');
-      const clean = content.replace(/[\u0001\u0003]/g, '').trim();
-      if (!clean) continue;
-      blocks.push({
-        id: nextId(),
-        type: 'text',
-        content: clean,
-        wordCount: countWords(clean),
-        ...(heading ? { heading: true } : {}),
-      });
+    for (const segment of part.split(PAGE_MARKER_SPLIT)) {
+      const marker = /^\u0002PAGE(\d+)\u0004$/.exec(segment.trim());
+      if (marker) {
+        // Si hay marcadores seguidos, el último gana.
+        currentPage = Number(marker[1]);
+        continue;
+      }
+
+      for (const paragraph of segment.split(/\n+/)) {
+        const content = paragraph.trim();
+        if (!content) continue;
+        const heading = /^\u0001([1-6]):/.exec(content);
+        const clean = content.replace(/^\u0001[1-6]:/, '').replace(/[\u0001\u0003]/g, '').trim();
+        if (!clean) continue;
+        const fragment = fragments.get(clean);
+        blocks.push({
+          id: nextId(),
+          type: 'text',
+          content: clean,
+          wordCount: countWords(clean),
+          ...(fragment ? { html: fragment } : {}),
+          ...(heading ? { heading: true, headingLevel: Number(heading[1]) } : {}),
+          ...(currentPage !== undefined ? { page: currentPage } : {}),
+        });
+      }
     }
   }
 

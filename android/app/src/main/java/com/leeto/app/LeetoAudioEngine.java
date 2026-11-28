@@ -44,6 +44,7 @@ final class LeetoAudioEngine {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<String> chunks = new ArrayList<>();
     private final List<Integer> clipIndices = new ArrayList<>();
+    private final List<Long> durationsMs = new ArrayList<>();
     private final HashMap<String, String> utteranceParams = new HashMap<>();
     private final AudioManager.OnAudioFocusChangeListener focusListener = this::onAudioFocusChange;
 
@@ -55,6 +56,7 @@ final class LeetoAudioEngine {
     private int index = 0;
     private String utteranceId;
     private int utteranceSerial = 0;
+    private Runnable silentRunnable;
     private volatile boolean initialized = false;
     private volatile boolean playing = false;
     private volatile boolean foregroundActive = false;
@@ -127,18 +129,7 @@ final class LeetoAudioEngine {
                                     main.post(
                                             () -> {
                                                 if (!isCurrent(id)) return;
-                                                if (index + 1 < chunks.size()) {
-                                                    index += 1;
-                                                    speakCurrent();
-                                                } else {
-                                                    playing = false;
-                                                    pendingPlay = false;
-                                                    resumeOnFocusGain = false;
-                                                    notificationSuppressed = true;
-                                                    utteranceId = null;
-                                                    emitState("ended");
-                                                    stopForeground();
-                                                }
+                                                advanceAfterClip();
                                             });
                                 }
 
@@ -213,6 +204,7 @@ final class LeetoAudioEngine {
     void configure(
             List<String> texts,
             List<Integer> indices,
+            List<Long> durations,
             String bookTitle,
             String chapterTitle,
             int startIndex,
@@ -229,11 +221,14 @@ final class LeetoAudioEngine {
                     }
                     List<String> nextChunks = new ArrayList<>();
                     List<Integer> nextIndices = new ArrayList<>();
+                    List<Long> nextDurations = new ArrayList<>();
                     for (int i = 0; i < texts.size(); i++) {
                         String text = texts.get(i);
-                        if (text == null || text.trim().isEmpty()) continue;
-                        nextChunks.add(text);
+                        long duration = durations != null && i < durations.size() ? durations.get(i) : 0L;
+                        if ((text == null || text.trim().isEmpty()) && duration <= 0) continue;
+                        nextChunks.add(text == null ? "" : text);
                         nextIndices.add(i < indices.size() ? indices.get(i) : i);
+                        nextDurations.add(duration);
                     }
                     if (nextChunks.isEmpty()) {
                         LeetoAudioService.refresh();
@@ -251,6 +246,7 @@ final class LeetoAudioEngine {
                         // reemplazar la cola. Reconfigurar el mismo libro tras
                         // recrear la WebView no interrumpe la lectura.
                         if (tts != null && playing) tts.stop();
+                        cancelSilent();
                         playing = false;
                         pendingPlay = false;
                         resumeOnFocusGain = false;
@@ -262,6 +258,10 @@ final class LeetoAudioEngine {
                         index = chunkIndexFor(startIndex);
                         emitState("paused");
                     }
+                    // Las duraciones dependen de la velocidad: se refrescan sin
+                    // reiniciar la cola ni cortar la lectura en curso.
+                    durationsMs.clear();
+                    durationsMs.addAll(nextDurations);
 
                     title = bookTitle == null || bookTitle.isEmpty() ? "Leeto" : bookTitle;
                     subtitle = chapterTitle == null ? "" : chapterTitle;
@@ -289,6 +289,7 @@ final class LeetoAudioEngine {
                 () -> {
                     pendingPlay = true;
                     resumeOnFocusGain = false;
+                    cancelSilent();
                     index = chunkIndexFor(position);
                     notificationSuppressed = false;
                     startForeground();
@@ -302,6 +303,7 @@ final class LeetoAudioEngine {
                     if (playing) return;
                     pendingPlay = true;
                     resumeOnFocusGain = false;
+                    cancelSilent();
                     notificationSuppressed = false;
                     startForeground();
                     speakCurrent();
@@ -331,6 +333,7 @@ final class LeetoAudioEngine {
 
     private void pauseInternal() {
         if (tts != null) tts.stop();
+        cancelSilent();
         playing = false;
         utteranceId = null;
         // Con foco perdido conservamos `pendingPlay`; una pausa explícita ya lo
@@ -372,6 +375,7 @@ final class LeetoAudioEngine {
                     index += 1;
                     pendingPlay = true;
                     notificationSuppressed = false;
+                    cancelSilent();
                     startForeground();
                     speakCurrent();
                 });
@@ -384,6 +388,7 @@ final class LeetoAudioEngine {
                     index -= 1;
                     pendingPlay = true;
                     notificationSuppressed = false;
+                    cancelSilent();
                     startForeground();
                     speakCurrent();
                 });
@@ -393,6 +398,7 @@ final class LeetoAudioEngine {
         main.post(
                 () -> {
                     if (tts != null) tts.stop();
+                    cancelSilent();
                     playing = false;
                     pendingPlay = false;
                     resumeOnFocusGain = false;
@@ -462,20 +468,59 @@ final class LeetoAudioEngine {
         return id != null && id.equals(utteranceId);
     }
 
+    private void cancelSilent() {
+        if (silentRunnable != null) {
+            main.removeCallbacks(silentRunnable);
+            silentRunnable = null;
+        }
+    }
+
+    /** Avanza al siguiente fragmento, también al terminar un intervalo mudo. */
+    private void advanceAfterClip() {
+        if (index + 1 < chunks.size()) {
+            index += 1;
+            speakCurrent();
+        } else {
+            playing = false;
+            pendingPlay = false;
+            resumeOnFocusGain = false;
+            notificationSuppressed = true;
+            utteranceId = null;
+            emitState("ended");
+            stopForeground();
+        }
+    }
+
     /** Solo se llama desde el hilo principal. */
     private void speakCurrent() {
         TextToSpeech engine = tts;
-        if (engine == null || !initialized || index < 0 || index >= chunks.size()) {
-            if (!initialized && pendingPlay) LeetoAudioService.refresh();
-            return;
-        }
+        if (index < 0 || index >= chunks.size()) return;
         // El servicio pudo morir mientras sonaba: restauramos la notificación
         // antes de seguir con el siguiente fragmento.
         startForeground();
         utteranceId = "leeto-" + (++utteranceSerial);
-        utteranceParams.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId);
         playing = true;
-        engine.speak(chunks.get(index), TextToSpeech.QUEUE_FLUSH, utteranceParams);
+        long duration = index < durationsMs.size() ? durationsMs.get(index) : 0L;
+        String text = chunks.get(index);
+        if (duration > 0 && text.trim().isEmpty()) {
+            cancelSilent();
+            final String id = utteranceId;
+            silentRunnable =
+                    () -> {
+                        silentRunnable = null;
+                        if (isCurrent(id)) advanceAfterClip();
+                    };
+            main.postDelayed(silentRunnable, duration);
+            emitState("playing");
+            LeetoAudioService.refresh();
+            return;
+        }
+        if (engine == null || !initialized) {
+            if (!initialized && pendingPlay) LeetoAudioService.refresh();
+            return;
+        }
+        utteranceParams.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId);
+        engine.speak(text, TextToSpeech.QUEUE_FLUSH, utteranceParams);
         LeetoAudioService.refresh();
     }
 

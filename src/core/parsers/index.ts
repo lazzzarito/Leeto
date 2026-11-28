@@ -1,4 +1,5 @@
 import { hashBytes } from '@/lib/hash';
+import { sanitizeBlockHtml, sanitizeCss } from './sanitize';
 import {
   CBZ_MIME,
   detectMimeType,
@@ -16,6 +17,23 @@ import {
   type ParseResult,
 } from './types';
 import { runParserWorker } from './workerClient';
+
+/** DOMParser solo existe en el hilo principal: se sanea aquí, nunca en el worker. */
+function sanitizeResult(result: ParseResult): ParseResult {
+  const readingCss = result.readingCss ? sanitizeCss(result.readingCss) : '';
+  return {
+    ...result,
+    ...(readingCss ? { readingCss } : { readingCss: undefined }),
+    chapters: result.chapters.map((chapter) => ({
+      ...chapter,
+      blocks: chapter.blocks.map((block) =>
+        block.type === 'text' && block.html
+          ? { ...block, html: sanitizeBlockHtml(block.html) }
+          : block,
+      ),
+    })),
+  };
+}
 
 /** Hash + parseo: EPUB en worker, PDF con PDF.js y texto en el hilo principal. */
 export async function parseFile(
@@ -43,33 +61,35 @@ export async function parseFile(
     bytes,
   };
 
-  if (mimeType === EPUB_MIME) return runParserWorker('epub', request, onProgress);
+  if (mimeType === EPUB_MIME) {
+    return sanitizeResult(await runParserWorker('epub', request, onProgress));
+  }
 
   if (mimeType === PDF_MIME) {
     // PDF.js es pesado: se carga solo cuando se importa un PDF.
     const { parsePdf } = await import('./pdf');
-    return parsePdf(request, onProgress);
+    return sanitizeResult(await parsePdf(request, onProgress));
   }
 
   if (mimeType === FB2_MIME) {
     const { parseFb2 } = await import('./fb2');
-    return parseFb2(request, onProgress);
+    return sanitizeResult(await parseFb2(request, onProgress));
   }
 
   if (mimeType === DOCX_MIME || mimeType === ODT_MIME) {
     const { parseDocx, parseOdt } = await import('./office');
-    return mimeType === DOCX_MIME
-      ? parseDocx(request, onProgress)
-      : parseOdt(request, onProgress);
+    return sanitizeResult(
+      await (mimeType === DOCX_MIME ? parseDocx(request, onProgress) : parseOdt(request, onProgress)),
+    );
   }
 
   if (mimeType === CBZ_MIME) {
     const { parseCbz } = await import('./cbz');
-    return parseCbz(request, onProgress);
+    return sanitizeResult(await parseCbz(request, onProgress));
   }
 
   const { parseText } = await import('./text');
-  return parseText(request, onProgress);
+  return sanitizeResult(await parseText(request, onProgress));
 }
 
 export {

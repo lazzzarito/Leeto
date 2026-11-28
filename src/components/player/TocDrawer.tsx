@@ -1,14 +1,13 @@
-import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import ResponsiveDialog from '@/components/ui/ResponsiveDialog';
 import StoriesBar from '@/components/player/StoriesBar';
+import TocTree from '@/components/player/TocTree';
 import type { PlayerClip } from '@/core/player/state';
 import {
   ensureToc,
   findActiveTocPath,
   findClipIndexForTocEntry,
 } from '@/core/player/toc';
-import { cn } from '@/lib/cn';
 import type { LeetoChapter, TocEntry } from '@/types';
 
 interface TocDrawerProps {
@@ -35,83 +34,9 @@ export default function TocDrawer({
   const entries = useMemo(() => ensureToc({ chapters, toc }), [chapters, toc]);
   const activeClip = clips[activeClipIndex];
   const activePath = useMemo(
-    () => findActiveTocPath(entries, activeClip),
-    [entries, activeClip],
+    () => findActiveTocPath(entries, activeClip, chapters),
+    [entries, activeClip, chapters],
   );
-  const activeIds = useMemo(() => new Set(activePath.map((entry) => entry.id)), [activePath]);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(activeIds));
-  const pathKey = activePath.map((entry) => entry.id).join('|');
-
-  useEffect(() => {
-    setExpanded((previous) => {
-      const next = new Set(previous);
-      for (const entry of activePath) next.add(entry.id);
-      return next;
-    });
-    // pathKey evita reabrir el árbol en cada tick del reproductor.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathKey]);
-
-  const toggle = (id: string) => {
-    setExpanded((previous) => {
-      const next = new Set(previous);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const renderNode = (entry: TocEntry): React.ReactNode => {
-    const hasChildren = entry.children.length > 0;
-    const isOpen = hasChildren && (expanded.has(entry.id) || activeIds.has(entry.id));
-    const isActive = activeIds.has(entry.id);
-
-    return (
-      <li key={entry.id}>
-        <div className="flex items-center gap-1">
-          {hasChildren ? (
-            <button
-              type="button"
-              onClick={() => toggle(entry.id)}
-              aria-label={isOpen ? `Contraer ${entry.title}` : `Expandir ${entry.title}`}
-              aria-expanded={isOpen}
-              className="text-muted-foreground hover:bg-muted flex size-7 shrink-0 items-center justify-center rounded-md"
-            >
-              {isOpen ? (
-                <ChevronDown className="size-4" aria-hidden="true" />
-              ) : (
-                <ChevronRight className="size-4" aria-hidden="true" />
-              )}
-            </button>
-          ) : (
-            <span className="size-7 shrink-0" aria-hidden="true" />
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              onSeek(findClipIndexForTocEntry(entry, clips));
-              onOpenChange(false);
-            }}
-            aria-current={isActive ? 'true' : undefined}
-            className={cn(
-              'hover:bg-muted flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm',
-              isActive && 'bg-accent text-accent-foreground font-medium',
-            )}
-          >
-            {isActive && (
-              <span className="bg-primary size-1.5 shrink-0 rounded-full" aria-hidden="true" />
-            )}
-            <span className="min-w-0 truncate">{entry.title}</span>
-          </button>
-        </div>
-        {hasChildren && isOpen && (
-          <ul className="ml-3 border-border space-y-0.5 border-l pl-1">
-            {entry.children.map(renderNode)}
-          </ul>
-        )}
-      </li>
-    );
-  };
 
   return (
     <ResponsiveDialog
@@ -143,7 +68,14 @@ export default function TocDrawer({
             {activePath.map((entry) => entry.title).join(' › ')}
           </p>
         )}
-        <ul className="space-y-0.5">{entries.map(renderNode)}</ul>
+        <TocTree
+          entries={entries}
+          activePath={activePath}
+          onSelect={(entry) => {
+            onSeek(findClipIndexForTocEntry(entry, clips));
+            onOpenChange(false);
+          }}
+        />
       </nav>
     </ResponsiveDialog>
   );

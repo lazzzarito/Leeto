@@ -1,16 +1,20 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft } from 'lucide-react';
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import LeetoPlayer from '@/components/player/LeetoPlayer';
 import { ReaderSkeleton } from '@/components/ui/Skeletons';
 import { db } from '@/core/db/db';
+import { useSettings } from '@/core/db/settings';
 import { registerBackHandler } from '@/core/navigation/backHandler';
 import { useBackToLibrary } from '@/hooks/useBackToLibrary';
+
+const TraditionalReader = lazy(() => import('@/components/player/TraditionalReader'));
 
 export default function ReaderPage() {
   const { id } = useParams<{ id: string }>();
   const goBack = useBackToLibrary();
+  const settings = useSettings();
   const book = useLiveQuery(() => (id ? db.books.get(id) : undefined), [id], null);
 
   useEffect(
@@ -46,6 +50,14 @@ export default function ReaderPage() {
         </button>
         </div>
       </main>
+    );
+  }
+
+  if (settings.readingMode === 'traditional') {
+    return (
+      <Suspense fallback={<ReaderSkeleton />}>
+        <TraditionalReader book={book} />
+      </Suspense>
     );
   }
 
