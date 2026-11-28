@@ -1,7 +1,7 @@
 {
   "name": "leeto",
   "private": true,
-  "version": "0.1.13",
+  "version": "0.1.14",
   "type": "module",
   "description": "Leeto - lector dinámico local-first para EPUB y PDF",
   "engines": {
@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "icons": "node scripts/generate-icons.mjs"
+    "icons": "node scripts/generate-icons.mjs",
+    "apk:prepare": "node scripts/prepare-apk.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",
