@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Eye } from 'lucide-react';
+import { Eye, Volume2 } from 'lucide-react';
 import ImageBlock from '@/components/player/ImageBlock';
 import PlayerSettingsDialog from '@/components/player/PlayerSettingsDialog';
 import StoriesBar from '@/components/player/StoriesBar';
@@ -23,6 +23,7 @@ import {
   hasRealPages,
   type BookPage,
 } from '@/core/player/pages';
+import { getClipDuration } from '@/core/player/state';
 import { ensureToc, findActiveTocPath } from '@/core/player/toc';
 import { useBookProgressState } from '@/hooks/useLibrary';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -103,6 +104,8 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const voiceClipRef = useRef<number | undefined>(undefined);
+  const voiceWordRefs = useRef(new Map<string, Array<HTMLSpanElement | null>>());
+  const voiceBlockRef = useRef<string | undefined>(undefined);
   const gestureLockRef = useRef(0);
   const viewKeyRef = useRef<string | undefined>(undefined);
   const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => undefined);
@@ -142,6 +145,13 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
   const chromeVisible = !fullscreen || uiVisible;
   const entries = useMemo(() => ensureToc({ chapters: book.chapters, toc: book.toc }), [book]);
   const activeClip = player.clip;
+  const voiceEnabled = settings.ttsEnabled;
+  const voicePlaying = player.state.status === 'playing';
+  const voiceDuration = getClipDuration(player.state);
+  const voiceFraction =
+    voiceDuration > 0
+      ? Math.min(1, Math.max(0, player.state.elapsedMs / voiceDuration))
+      : 0;
   const activePath = useMemo(
     () => findActiveTocPath(entries, activeClip, book.chapters),
     [entries, activeClip, book.chapters],
@@ -238,6 +248,7 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     chromeVisible,
     isHorizontal,
     measureTick,
+    voiceEnabled,
     measureWidth,
     settings.fontSize,
     settings.lineHeight,
@@ -467,6 +478,36 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     scrollToBlock,
   ]);
 
+  // El resaltado palabra por palabra se escribe en el DOM, igual que en el
+  // lector moderno: los boundary de voz mueven `activeWordIndex` sin reedificar
+  // el texto del libro.
+  useEffect(() => {
+    const reset = (blockId?: string) => {
+      if (!blockId) return;
+      voiceWordRefs.current.get(blockId)?.forEach((element) => {
+        if (!element) return;
+        element.dataset.playhead = 'uniform';
+        element.removeAttribute('aria-current');
+      });
+    };
+    const previous = voiceBlockRef.current;
+    const current = voiceEnabled && !reducedMotion ? activeClip?.block.id : undefined;
+    if (previous && previous !== current) reset(previous);
+    voiceBlockRef.current = current;
+    if (!current) return;
+    const words = voiceWordRefs.current.get(current);
+    if (!words?.length) return;
+    const index = Math.min(words.length - 1, Math.max(0, player.activeWordIndex));
+    words.forEach((element, position) => {
+      if (!element) return;
+      const state = position < index ? 'read' : position === index ? 'active' : 'future';
+      if (element.dataset.playhead === state) return;
+      element.dataset.playhead = state;
+      if (state === 'active') element.setAttribute('aria-current', 'true');
+      else element.removeAttribute('aria-current');
+    });
+  }, [activeClip?.block.id, player.activeWordIndex, reducedMotion, voiceEnabled]);
+
   useEffect(() => {
     const onChange = () => {
       const active = Boolean(document.fullscreenElement);
@@ -636,7 +677,26 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
                 ),
             )}
           >
-            {block.content}
+            {voiceEnabled
+              ? block.content.split(/\s+/).filter(Boolean).map((word, index, words) => (
+                  <span
+                    key={index}
+                    ref={(element) => {
+                      let refs = voiceWordRefs.current.get(block.id);
+                      if (!refs) {
+                        refs = [];
+                        voiceWordRefs.current.set(block.id, refs);
+                      }
+                      refs[index] = element;
+                    }}
+                    data-playhead="uniform"
+                    className="kinetic-word"
+                  >
+                    {word}
+                    {index < words.length - 1 ? ' ' : ''}
+                  </span>
+                ))
+              : block.content}
           </p>
         )
       ) : (
@@ -662,6 +722,7 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
       style={typography}
       className={cn(
         'mb-6 scroll-mt-20',
+        voiceEnabled && activeClip?.block.id === item.block.id && 'leeto-voice-active',
         highlightId === item.block.id && !reducedMotion && 'traditional-highlight',
       )}
     >
@@ -717,6 +778,33 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
           onToggleFullscreen={toggleFullscreen}
         />
       )}
+
+      {chromeVisible && voiceEnabled && (
+        <div className="bg-reader/95 border-border/50 shrink-0 border-b px-3 py-1.5 sm:px-5">
+          <div className="mx-auto flex max-w-[70ch] items-center gap-2 text-[11px]" aria-hidden="true">
+            <Volume2
+              className={cn('size-3.5 shrink-0', voicePlaying && 'leeto-voice-live')}
+              aria-hidden="true"
+            />
+            <span className="text-muted-foreground min-w-0 flex-1 truncate">
+              {chapterTitles.get(activeClip?.chapterIndex ?? 0) ?? book.title} · fragmento{' '}
+              {(activeClip?.segmentIndex ?? 0) + 1} de {activeClip?.segmentCount ?? 1}
+            </span>
+            <span className="tabular-nums opacity-60">{Math.round(voiceFraction * 100)}%</span>
+          </div>
+          <div className="bg-muted mx-auto mt-1 h-[2px] max-w-[70ch] overflow-hidden rounded-full" aria-hidden="true">
+            <div
+              className="bg-primary h-full rounded-full transition-[width] duration-150 ease-linear"
+              style={{ width: `${voiceFraction * 100}%` }}
+            />
+          </div>
+        </div>
+      )}
+      <p aria-live="polite" className="sr-only">
+        {voiceEnabled && activeClip
+          ? `Fragmento ${activeClip.segmentIndex + 1} de ${activeClip.segmentCount} de ${chapterTitles.get(activeClip.chapterIndex) ?? book.title}`
+          : ''}
+      </p>
 
       {isHorizontal && chromeVisible && activePages.length > 0 && (
         <div className="pointer-events-none absolute top-16 left-1/2 z-10 -translate-x-1/2 text-xs opacity-60">

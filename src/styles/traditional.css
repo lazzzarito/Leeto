@@ -33,6 +33,33 @@
   }
 }
 
+/* Bloque que está narrando el lector clásico. Solo afecta a pintado, no refluye. */
+.leeto-voice-active {
+  border-radius: 0.35em;
+  background-color: hsl(var(--reader-highlight) / 0.05);
+  box-shadow: inset 2px 0 0 hsl(var(--reader-highlight) / 0.6);
+}
+
+@keyframes leeto-voice-live {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.leeto-voice-live {
+  animation: leeto-voice-live 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .leeto-voice-live {
+    animation: none;
+  }
+}
+
 /* Capa tipográfica del libro: el tema de la app sigue mandando en color y fondo. */
 .leeto-original {
   text-align: justify;
