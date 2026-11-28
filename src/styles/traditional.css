@@ -1,5 +1,15 @@
 /* Lector clásico: resaltado suave al saltar por el índice. */
 
+/* El carrusel horizontal avanza por páginas: no debe verse ni usarse una barra lateral. */
+.leeto-horizontal-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.leeto-horizontal-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 @keyframes leeto-traditional-highlight {
   0% {
     background-color: transparent;

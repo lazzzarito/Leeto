@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
@@ -60,6 +60,21 @@ function siteMetadata(site: string) {
         join(outDir, 'robots.txt'),
         `User-agent: *\nAllow: /\nSitemap: ${site}sitemap.xml\n`,
       );
+    },
+  };
+}
+
+/** Las APK se publican en GitHub Releases: no deben viajar dentro del app web. */
+function excludeApkDownloads() {
+  return {
+    name: 'leeto-exclude-apk-downloads',
+    apply: 'build' as const,
+    closeBundle() {
+      const downloads = join(rootDir, 'dist', 'downloads');
+      if (!existsSync(downloads)) return;
+      for (const name of readdirSync(downloads)) {
+        if (name.endsWith('.apk')) rmSync(join(downloads, name), { force: true });
+      }
     },
   };
 }
@@ -128,7 +143,7 @@ export default defineConfig(({ mode }) => {
         process.env.VITE_GOOGLE_DRIVE_CLIENT_ID || env.VITE_GOOGLE_DRIVE_CLIENT_ID || '',
       ),
     },
-    plugins: [siteMetadata(site), serviceWorkerPrecache(), react()],
+    plugins: [siteMetadata(site), excludeApkDownloads(), serviceWorkerPrecache(), react()],
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),

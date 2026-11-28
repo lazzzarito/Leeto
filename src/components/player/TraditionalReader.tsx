@@ -2,10 +2,10 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type TouchEvent,
 } from 'react';
 import { Eye } from 'lucide-react';
 import ImageBlock from '@/components/player/ImageBlock';
@@ -17,7 +17,12 @@ import TraditionalToolbar from '@/components/player/TraditionalToolbar';
 import { useSettings, updateSettings } from '@/core/db/settings';
 import { notifyLocalSyncChange } from '@/core/sync/scheduler';
 import { usePlayerContext } from '@/core/player/PlayerProvider';
-import { buildPages, findPageIndexForBlock, hasRealPages } from '@/core/player/pages';
+import {
+  buildPages,
+  findPageIndexForBlock,
+  hasRealPages,
+  type BookPage,
+} from '@/core/player/pages';
 import { ensureToc, findActiveTocPath } from '@/core/player/toc';
 import { useBookProgressState } from '@/hooks/useLibrary';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -80,9 +85,17 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
   const [uiVisible, setUiVisible] = useState(true);
   const [currentPage, setCurrentPage] = useState(0);
   const [highlightId, setHighlightId] = useState<string | undefined>(undefined);
+  const [viewport, setViewport] = useState(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  const [measuredGroups, setMeasuredGroups] = useState<string[][]>([]);
+  const [measureTick, setMeasureTick] = useState(0);
+  const measureHeightRef = useRef(0);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLElement>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
   const blockRefs = useRef(new Map<string, HTMLElement>());
   const pageRefs = useRef(new Map<number, HTMLElement>());
   const programmaticScrollRef = useRef(false);
@@ -90,13 +103,42 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const voiceClipRef = useRef<number | undefined>(undefined);
-  const gestureStartRef = useRef<{ x: number; y: number } | undefined>(undefined);
   const gestureLockRef = useRef(0);
   const viewKeyRef = useRef<string | undefined>(undefined);
   const wheelHandlerRef = useRef<(event: WheelEvent) => void>(() => undefined);
 
   const isHorizontal = settings.readingLayout === 'horizontal';
   const reducedMotion = useReducedMotion(settings.reducedMotion);
+
+  useEffect(() => {
+    const onResize = () =>
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // En horizontal cada página debe caber en la pantalla: si el usuario pide
+  // 350 palabras en un móvil, se ajusta al espacio real para no tener que
+  // desplazarse también hacia abajo dentro de cada página.
+  const wordsPerPage = useMemo(() => {
+    if (!isHorizontal) return settings.wordsPerPage;
+    const lineHeight = Math.max(14, settings.fontSize * settings.lineHeight);
+    const chrome = viewport.width < 640 ? 104 : 84;
+    const usableHeight = Math.max(240, viewport.height - chrome);
+    const lines = Math.floor(usableHeight / lineHeight);
+    const charWidth = Math.max(6, settings.fontSize * 0.5);
+    const contentWidth = Math.min(viewport.width - 40, 70 * charWidth);
+    const charsPerLine = Math.max(24, Math.floor(contentWidth / charWidth));
+    const fitted = Math.floor((lines * charsPerLine) / 6);
+    return Math.max(60, Math.min(settings.wordsPerPage, fitted));
+  }, [
+    isHorizontal,
+    settings.fontSize,
+    settings.lineHeight,
+    settings.wordsPerPage,
+    viewport.height,
+    viewport.width,
+  ]);
   const chromeVisible = !fullscreen || uiVisible;
   const entries = useMemo(() => ensureToc({ chapters: book.chapters, toc: book.toc }), [book]);
   const activeClip = player.clip;
@@ -123,10 +165,7 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
       ),
     [book.chapters],
   );
-  const pages = useMemo(
-    () => buildPages(book, settings.wordsPerPage),
-    [book, settings.wordsPerPage],
-  );
+  const pages = useMemo(() => buildPages(book, wordsPerPage), [book, wordsPerPage]);
   const pageGroups = useMemo(() => {
     if (pages.length === 0) return [allBlocks];
     return pages.map((page) => {
@@ -139,6 +178,115 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     () => new Map(book.chapters.map((chapter) => [chapter.index, chapter.title])),
     [book.chapters],
   );
+  const locatedById = useMemo(
+    () => new Map(allBlocks.map((item) => [item.block.id, item])),
+    [allBlocks],
+  );
+  const measureWidth = Math.max(
+    200,
+    Math.min(viewport.width, 70 * settings.fontSize * 0.5) - (viewport.width >= 640 ? 80 : 40),
+  );
+
+  // Paginación real por altura: mide los bloques con la tipografía definitiva
+  // y los reparte en páginas que caben en la pantalla, sin scroll vertical.
+  useLayoutEffect(() => {
+    if (!isHorizontal || allBlocks.length === 0) return;
+    const root = scrollRef.current;
+    const measure = measureRef.current;
+    if (!root || !measure) return;
+    const content = document.querySelector('.leeto-slide-content');
+    const contentStyle = content ? getComputedStyle(content) : undefined;
+    const padding = contentStyle
+      ? parseFloat(contentStyle.paddingTop) + parseFloat(contentStyle.paddingBottom)
+      : 64;
+    const available = Math.max(
+      160,
+      root.clientHeight - (Number.isFinite(padding) ? padding : 64),
+    );
+    const groups: string[][] = [];
+    let current: string[] = [];
+    let height = 0;
+    Array.from(measure.querySelectorAll('section')).forEach((element, index) => {
+      const item = allBlocks[index];
+      if (!item) return;
+      const style = getComputedStyle(element);
+      const blockHeight =
+        element.getBoundingClientRect().height +
+        (parseFloat(style.marginTop) || 0) +
+        (parseFloat(style.marginBottom) || 0);
+      if (current.length > 0 && height + blockHeight > available) {
+        groups.push(current);
+        current = [];
+        height = 0;
+      }
+      current.push(item.block.id);
+      height += blockHeight;
+    });
+    if (current.length > 0) groups.push(current);
+    setMeasuredGroups(groups);
+  }, [
+    allBlocks,
+    book.readingCss,
+    chromeVisible,
+    isHorizontal,
+    measureTick,
+    measureWidth,
+    settings.fontSize,
+    settings.lineHeight,
+    viewport.height,
+  ]);
+
+  useEffect(() => {
+    if (!isHorizontal) return;
+    let cancelled = false;
+    if (document.fonts) {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) setMeasureTick((value) => value + 1);
+      });
+    }
+    const element = measureRef.current;
+    if (element && typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => {
+        const height = Math.round(element.getBoundingClientRect().height);
+        if (height === measureHeightRef.current) return;
+        measureHeightRef.current = height;
+        setMeasureTick((value) => value + 1);
+      });
+      observer.observe(element);
+      return () => {
+        cancelled = true;
+        observer.disconnect();
+      };
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [isHorizontal]);
+
+  const activePages = useMemo<BookPage[]>(() => {
+    if (!isHorizontal || measuredGroups.length === 0) return pages;
+    return measuredGroups.map((ids, index) => {
+      const start = ids[0]!;
+      const end = ids[ids.length - 1]!;
+      const original = pages[findPageIndexForBlock(pages, start)];
+      return {
+        number: original?.number ?? index + 1,
+        chapterIndex: locatedById.get(start)?.chapterIndex ?? original?.chapterIndex ?? 0,
+        startBlockId: start,
+        endBlockId: end,
+        source: original?.source ?? 'estimated',
+      };
+    });
+  }, [isHorizontal, locatedById, measuredGroups, pages]);
+
+  const activeGroups = useMemo(() => {
+    if (!isHorizontal || measuredGroups.length === 0) return pageGroups;
+    return measuredGroups.map((ids) =>
+      ids
+        .map((id) => locatedById.get(id))
+        .filter((item): item is LocatedBlock => item !== undefined),
+    );
+  }, [isHorizontal, locatedById, measuredGroups, pageGroups]);
 
   const clearTimer = (ref: { current: ReturnType<typeof setTimeout> | undefined }) => {
     if (ref.current) clearTimeout(ref.current);
@@ -171,20 +319,24 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
 
   const scrollToBlock = useCallback(
     (blockId: string, smooth: boolean) => {
-      let element = blockRefs.current.get(blockId);
+      const root = scrollRef.current;
       if (isHorizontal) {
-        const index = findPageIndexForBlock(pages, blockId);
-        element = pageRefs.current.get(index) ?? element;
+        const page = pageRefs.current.get(findPageIndexForBlock(activePages, blockId));
+        if (!root || !page) return;
+        markProgrammaticScroll(smooth);
+        // `scrollIntoView` también mueve el eje vertical y el contenedor
+        // exterior; en horizontal solo debe desplazarse el carrusel de páginas.
+        const left =
+          page.getBoundingClientRect().left - root.getBoundingClientRect().left + root.scrollLeft;
+        root.scrollTo({ left, behavior: smooth ? 'smooth' : 'auto' });
+        return;
       }
+      const element = blockRefs.current.get(blockId);
       if (!element) return;
       markProgrammaticScroll(smooth);
-      element.scrollIntoView({
-        behavior: smooth ? 'smooth' : 'auto',
-        block: isHorizontal ? 'nearest' : 'start',
-        inline: isHorizontal ? 'start' : 'nearest',
-      });
+      element.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
     },
-    [isHorizontal, markProgrammaticScroll, pages],
+    [activePages, isHorizontal, markProgrammaticScroll],
   );
 
   const flashBlock = useCallback((blockId: string) => {
@@ -204,22 +356,22 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
 
   const goToPage = useCallback(
     (index: number, smooth = true) => {
-      if (pageGroups.length === 0) return;
-      const target = Math.max(0, Math.min(pageGroups.length - 1, index));
+      if (activeGroups.length === 0) return;
+      const target = Math.max(0, Math.min(activeGroups.length - 1, index));
       setCurrentPage(target);
-      const blockId = pageGroups[target]?.[0]?.block.id;
+      const blockId = activeGroups[target]?.[0]?.block.id;
       if (blockId) {
         scrollToBlock(blockId, smooth);
         // El scroll es programado: `handleScroll` no guardaría el progreso.
         seekToBlock(blockId);
       }
     },
-    [pageGroups, scrollToBlock, seekToBlock],
+    [activeGroups, scrollToBlock, seekToBlock],
   );
 
   // Reanuda en el bloque guardado sin animación ni escritura de progreso.
   // La clave incluye libro, eje y paginado: cambiar de vista recoloca la lectura.
-  const viewKey = `${book.id}|${isHorizontal ? 'horizontal' : 'vertical'}|${settings.wordsPerPage}`;
+  const viewKey = `${book.id}|${isHorizontal ? 'horizontal' : 'vertical'}|${activePages.length}`;
   useEffect(() => {
     if (!progressLoaded || allBlocks.length === 0) return;
     if (viewKeyRef.current === viewKey) return;
@@ -233,21 +385,16 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
       : allBlocks[0]?.block.id;
     if (!blockId) return;
     if (isHorizontal) {
-      const index = findPageIndexForBlock(pages, blockId);
+      const index = findPageIndexForBlock(activePages, blockId);
       setCurrentPage(index);
-      const page = pageRefs.current.get(index);
-      if (page) {
-        markProgrammaticScroll(false);
-        page.scrollIntoView({ behavior: 'auto', block: 'nearest', inline: 'start' });
-      }
+      scrollToBlock(blockId, false);
     } else {
       scrollToBlock(blockId, false);
     }
   }, [
     allBlocks,
+    activePages,
     isHorizontal,
-    markProgrammaticScroll,
-    pages,
     player.state.clipIndex,
     player.state.clips,
     progress?.blockId,
@@ -298,13 +445,13 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     const clip = player.state.clips[index];
     if (!clip) return;
     if (isHorizontal) {
-      const target = findPageIndexForBlock(pages, clip.block.id);
+      const target = findPageIndexForBlock(activePages, clip.block.id);
       setCurrentPage(target);
     }
     scrollToBlock(clip.block.id, !reducedMotion);
   }, [
+    activePages,
     isHorizontal,
-    pages,
     player.state.clipIndex,
     player.state.clips,
     player.state.status,
@@ -383,9 +530,9 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     if (player.state.status === 'playing') player.pause();
     if (!isHorizontal) return;
     const root = scrollRef.current;
-    if (!root || pageGroups.length === 0) return;
-    // Calcular por rectángulos: `offsetLeft` mezcla offsetParents distintos
-    // entre el contenedor y las páginas, y elegía siempre la primera.
+    if (!root || activeGroups.length === 0) return;
+    // Cada diapositiva ocupa todo el ancho del contenedor: comparar rectángulos
+    // evita mezclar `offsetLeft` de padres distintos.
     let index = 0;
     let bestDistance = Number.POSITIVE_INFINITY;
     const rootLeft = root.getBoundingClientRect().left;
@@ -396,10 +543,10 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
         index = pageIndex;
       }
     }
-    setCurrentPage(index);
+    if (index !== currentPage) setCurrentPage(index);
     clearTimer(saveTimerRef);
     saveTimerRef.current = setTimeout(() => {
-      const blockId = pageGroups[index]?.[0]?.block.id;
+      const blockId = activeGroups[index]?.[0]?.block.id;
       if (blockId) seekToBlock(blockId);
     }, SCROLL_SAVE_DEBOUNCE_MS);
   };
@@ -428,26 +575,6 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     return () => root.removeEventListener('wheel', listener);
   }, [isHorizontal]);
 
-  const handleTouchStart = (event: TouchEvent<HTMLElement>) => {
-    const touch = event.touches[0];
-    gestureStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : undefined;
-  };
-
-  const handleTouchEnd = (event: TouchEvent<HTMLElement>) => {
-    const start = gestureStartRef.current;
-    gestureStartRef.current = undefined;
-    if (!isHorizontal || !start) return;
-    const touch = event.changedTouches[0];
-    if (!touch) return;
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
-    if (Math.abs(dx) < 40 || Math.abs(dx) <= Math.abs(dy)) return;
-    const now = Date.now();
-    if (now < gestureLockRef.current) return;
-    gestureLockRef.current = now + 350;
-    goToPage(currentPage + (dx < 0 ? 1 : -1), !reducedMotion);
-  };
-
   const toggleVoice = () => {
     const enabled = !settings.ttsEnabled;
     void updateSettings({ ttsEnabled: enabled }).then(notifyLocalSyncChange);
@@ -464,7 +591,7 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     const blockId = entry.blockId ?? book.chapters[entry.chapterIndex]?.blocks[0]?.id;
     if (!blockId) return;
     if (player.state.status === 'playing') player.pause();
-    if (isHorizontal) setCurrentPage(findPageIndexForBlock(pages, blockId));
+    if (isHorizontal) setCurrentPage(findPageIndexForBlock(activePages, blockId));
     seekToBlock(blockId);
     scrollToBlock(blockId, !reducedMotion);
     flashBlock(blockId);
@@ -476,20 +603,8 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     lineHeight: settings.lineHeight,
   };
 
-  const renderBlock = ({ block, chapterIndex, showChapterTitle }: LocatedBlock) => (
-    <section
-      key={block.id}
-      data-block-id={block.id}
-      ref={(element) => {
-        if (element) blockRefs.current.set(block.id, element);
-        else blockRefs.current.delete(block.id);
-      }}
-      style={typography}
-      className={cn(
-        'mb-6 scroll-mt-20',
-        highlightId === block.id && !reducedMotion && 'traditional-highlight',
-      )}
-    >
+  const renderBlockContent = ({ block, chapterIndex, showChapterTitle }: LocatedBlock) => (
+    <>
       {showChapterTitle && (
         <h2 className="mb-6 mt-2 text-[1.9em] leading-tight font-semibold tracking-tight sm:text-[2.1em]">
           {chapterTitles.get(chapterIndex)}
@@ -525,6 +640,24 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
           className="my-8"
         />
       )}
+    </>
+  );
+
+  const renderBlock = (item: LocatedBlock) => (
+    <section
+      key={item.block.id}
+      data-block-id={item.block.id}
+      ref={(element) => {
+        if (element) blockRefs.current.set(item.block.id, element);
+        else blockRefs.current.delete(item.block.id);
+      }}
+      style={typography}
+      className={cn(
+        'mb-6 scroll-mt-20',
+        highlightId === item.block.id && !reducedMotion && 'traditional-highlight',
+      )}
+    >
+      {renderBlockContent(item)}
     </section>
   );
 
@@ -534,6 +667,20 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
       className="bg-reader text-reader relative flex h-[100dvh] w-full flex-col overflow-hidden"
     >
       {book.readingCss && <style>{book.readingCss}</style>}
+      {isHorizontal && (
+        <div
+          ref={measureRef}
+          aria-hidden="true"
+          className="leeto-original font-reading pointer-events-none absolute h-auto"
+          style={{ left: -9999, top: 0, width: measureWidth, visibility: 'hidden', ...typography }}
+        >
+          {allBlocks.map((item) => (
+            <section key={item.block.id} style={typography} className="mb-6">
+              {renderBlockContent(item)}
+            </section>
+          ))}
+        </div>
+      )}
       {fullscreen && !uiVisible && (
         <button
           type="button"
@@ -561,9 +708,9 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
         />
       )}
 
-      {isHorizontal && chromeVisible && pages.length > 0 && (
+      {isHorizontal && chromeVisible && activePages.length > 0 && (
         <div className="pointer-events-none absolute top-16 left-1/2 z-10 -translate-x-1/2 text-xs opacity-60">
-          pág. {currentPage + 1} de {pages.length}
+          pág. {currentPage + 1} de {activePages.length}
           {hasRealPages(book) ? ' (reales)' : ' (estimadas)'}
         </div>
       )}
@@ -583,19 +730,14 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
         <main
           ref={scrollRef}
           onScroll={handleScroll}
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-          onTouchMove={() => {
-            if (!programmaticScrollRef.current && player.state.status === 'playing') player.pause();
-          }}
           className={cn(
-            'scroll-touch min-h-0 flex-1 overscroll-contain px-5 py-8 sm:px-10 md:py-12',
+            'scroll-touch min-h-0 flex-1 overscroll-contain',
             isHorizontal
-              ? 'touch-pan-y flex snap-x snap-mandatory snap-always overflow-x-hidden overflow-y-hidden'
-              : 'overflow-y-auto',
+              ? 'leeto-horizontal-scroll flex touch-pan-x snap-x snap-mandatory snap-always overflow-x-auto overflow-y-hidden'
+              : 'overflow-y-auto px-5 py-8 sm:px-10 md:py-12',
           )}
         >
-          {pageGroups.map((group, index) => (
+          {activeGroups.map((group, index) => (
             <Fragment key={`page-${index}`}>
               <div
                 ref={(element) => {
@@ -603,20 +745,29 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
                   else pageRefs.current.set(index, element);
                 }}
                 className={cn(
-                  'leeto-original font-reading mx-auto max-w-[70ch]',
-                  isHorizontal &&
-                    'h-full min-w-full shrink-0 snap-start snap-always overflow-y-auto px-4',
+                  'font-reading',
+                  isHorizontal
+                    ? 'h-full w-full shrink-0 snap-start snap-always overflow-y-auto'
+                    : 'leeto-original mx-auto max-w-[70ch]',
                 )}
               >
-                {group.map(renderBlock)}
+                <div
+                  className={cn(
+                    isHorizontal
+                      ? 'leeto-slide-content leeto-original mx-auto max-w-[70ch] px-5 py-8 sm:px-10 md:py-12'
+                      : undefined,
+                  )}
+                >
+                  {group.map(renderBlock)}
+                </div>
               </div>
-              {!isHorizontal && index < pageGroups.length - 1 && (
+              {!isHorizontal && index < activeGroups.length - 1 && (
                 <div
                   className="text-muted-foreground mx-auto my-10 flex max-w-[70ch] items-center gap-3 text-[11px] tracking-wide uppercase"
                   aria-hidden="true"
                 >
                   <span className="bg-border h-px flex-1" />
-                  <span>pág. {pages[index]?.number ?? index + 1}</span>
+                  <span>pág. {activePages[index]?.number ?? index + 1}</span>
                   <span className="bg-border h-px flex-1" />
                 </div>
               )}
@@ -644,7 +795,7 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
           player.seekTo(index);
           const blockId = player.state.clips[index]?.block.id;
           if (blockId) {
-            if (isHorizontal) setCurrentPage(findPageIndexForBlock(pages, blockId));
+            if (isHorizontal) setCurrentPage(findPageIndexForBlock(activePages, blockId));
             scrollToBlock(blockId, !reducedMotion);
             flashBlock(blockId);
           }
