@@ -194,15 +194,23 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
     const root = scrollRef.current;
     const measure = measureRef.current;
     if (!root || !measure) return;
-    const content = document.querySelector('.leeto-slide-content');
+    const content = document.querySelector<HTMLElement>('.leeto-slide-content');
     const contentStyle = content ? getComputedStyle(content) : undefined;
-    const padding = contentStyle
+    const paddingY = contentStyle
       ? parseFloat(contentStyle.paddingTop) + parseFloat(contentStyle.paddingBottom)
       : 64;
+    const paddingX = contentStyle
+      ? parseFloat(contentStyle.paddingLeft) + parseFloat(contentStyle.paddingRight)
+      : 40;
     const available = Math.max(
       160,
-      root.clientHeight - (Number.isFinite(padding) ? padding : 64),
+      root.clientHeight - (Number.isFinite(paddingY) ? paddingY : 64),
     );
+    // Medir con el ancho real del área de texto evita desajustes entre paginar
+    // y renderizar cuando el libro trae su propio CSS.
+    if (content) {
+      measure.style.width = `${Math.max(200, content.clientWidth - (Number.isFinite(paddingX) ? paddingX : 40))}px`;
+    }
     const groups: string[][] = [];
     let current: string[] = [];
     let height = 0;
@@ -671,14 +679,16 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
         <div
           ref={measureRef}
           aria-hidden="true"
-          className="leeto-original font-reading pointer-events-none absolute h-auto"
+          className="font-reading pointer-events-none absolute h-auto"
           style={{ left: -9999, top: 0, width: measureWidth, visibility: 'hidden', ...typography }}
         >
-          {allBlocks.map((item) => (
-            <section key={item.block.id} style={typography} className="mb-6">
-              {renderBlockContent(item)}
-            </section>
-          ))}
+          <div className="leeto-original">
+            {allBlocks.map((item) => (
+              <section key={item.block.id} style={typography} className="mb-6">
+                {renderBlockContent(item)}
+              </section>
+            ))}
+          </div>
         </div>
       )}
       {fullscreen && !uiVisible && (
@@ -748,17 +758,16 @@ export default function TraditionalReader({ book }: TraditionalReaderProps) {
                   'font-reading',
                   isHorizontal
                     ? 'h-full w-full shrink-0 snap-start snap-always overflow-y-auto'
-                    : 'leeto-original mx-auto max-w-[70ch]',
+                    : 'mx-auto max-w-[70ch]',
                 )}
               >
                 <div
                   className={cn(
-                    isHorizontal
-                      ? 'leeto-slide-content leeto-original mx-auto max-w-[70ch] px-5 py-8 sm:px-10 md:py-12'
-                      : undefined,
+                    isHorizontal &&
+                      'leeto-slide-content mx-auto max-w-[70ch] px-5 py-8 sm:px-10 md:py-12',
                   )}
                 >
-                  {group.map(renderBlock)}
+                  <div className="leeto-original">{group.map(renderBlock)}</div>
                 </div>
               </div>
               {!isHorizontal && index < activeGroups.length - 1 && (
