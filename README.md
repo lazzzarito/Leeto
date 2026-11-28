@@ -17,7 +17,7 @@
 
 <br>
 
-[**Descargar para Android**](https://github.com/lazzzarito/Leeto/releases/tag/v0.1.13-beta)
+[**Descargar para Android**](https://github.com/lazzzarito/Leeto/releases/tag/v0.1.14-beta)
 
 </div>
 
@@ -45,16 +45,35 @@ Leeto no intenta parecer una biblioteca complicada. Abres un libro, deslizas y l
 
 ---
 
-## Lo que hace especial a Leeto
+## Dos formas de leer, la que prefieras
 
-### 🎬 Leer se siente fluido
-El texto se ilumina suavemente mientras avanzas. No tienes que pelear con la página: solo seguir la historia.
+Hay días para dejarse llevar y días para leer como siempre. Cambia de una a otra cuando quieras: Leeto recuerda dónde ibas.
 
-### 👆 Gestos naturales
-Desliza para pasar al siguiente fragmento. Cuando quieres volver, vuelves. Cuando quieres seguir, Leeto ya está ahí.
+<div align="center">
+
+| Moderno | Clásico, de arriba abajo | Clásico, página a página |
+| :---: | :---: | :---: |
+| <img src="docs/screens/12-lector-material-you.png" alt="Lectura moderna en Leeto" width="230"> | <img src="docs/screens/14-lector-clasico-voz.png" alt="Lectura clásica con voz en Leeto" width="230"> | <img src="docs/screens/15-lector-clasico-horizontal.png" alt="Lectura clásica horizontal en Leeto" width="230"> |
+| Una sola frase en pantalla, que se ilumina palabra por palabra. | La página de siempre, con la palabra leída señalada. | Desliza para pasar de página, sin barras que estorben. |
+
+</div>
+
+### 🎧 Escuchar también es leer
+
+Activa la voz y Leeto resalta cada palabra justo cuando se pronuncia. El texto se mueve contigo para que no pierdas el hilo, tanto en el estilo moderno como en el clásico. Si mueves la página, la voz se detiene: tú tienes el control.
 
 ### 🧭 Nunca pierdes el hilo
-El índice te muestra capítulos, secciones y tu avance actual, para que siempre sepas dónde estás.
+
+El índice te muestra capítulos y secciones, resalta dónde estás y te lleva al punto exacto. Funciona igual en móvil y en escritorio, en vertical y en horizontal.
+
+<div align="center">
+<img src="docs/screens/13-indice-progreso.png" alt="Índice de lectura en Leeto" width="230">
+<br><sub>Salta a la sección que quieras y sigue desde ahí.</sub>
+</div>
+
+### 👆 Gestos naturales
+
+Desliza para avanzar. Cuando quieres volver, vuelves. Cuando quieres seguir, Leeto ya está ahí.
 
 <div align="center">
 <img src="docs/screens/09-lector-siguiente.png" alt="Siguiente fragmento en Leeto" width="230">
@@ -62,12 +81,11 @@ El índice te muestra capítulos, secciones y tu avance actual, para que siempre
 </div>
 
 ### 💬 Guarda lo que te marcó
+
 ¿Una frase que no quieres olvidar? Guárdala como cita en un toque y vuelve a ella cuando quieras.
 
-### 🎧 Escucha cuando te venga mejor
-Activa la voz y deja que Leeto te acompañe mientras caminas, descansas o tienes las manos ocupadas.
-
 ### 🌙 Se adapta a tu momento
+
 Claro de día, oscuro de noche, o con el estilo que mejor te siente. Leeto se acomoda a ti.
 
 ---
@@ -78,9 +96,9 @@ No hay cuentas que crear ni formularios eternos. Abres Leeto, eliges tus libros 
 
 <div align="center">
 
-| Bienvenida simple | Gestos claros desde el inicio |
-| :---: | :---: |
-| <img src="docs/screens/01-onboarding-bienvenida.png" alt="Bienvenida de Leeto" width="220"> | <img src="docs/screens/02-onboarding-gestos.png" alt="Gestos de Leeto" width="220"> |
+| Bienvenida simple | Gestos claros desde el inicio | Tu biblioteca, lista para tus libros |
+| :---: | :---: | :---: |
+| <img src="docs/screens/01-onboarding-bienvenida.png" alt="Bienvenida de Leeto" width="220"> | <img src="docs/screens/02-onboarding-gestos.png" alt="Gestos de Leeto" width="220"> | <img src="docs/screens/16-biblioteca-vacia-movil.png" alt="Biblioteca vacía de Leeto en móvil" width="220"> |
 
 </div>
 
@@ -107,7 +125,7 @@ Leeto está pensado para que leer vuelva a sentirse personal.
 
 Lleva tus libros en el bolsillo y sigue leyendo como prefieras: en pantalla, con voz o retomando justo donde lo dejaste.
 
-- Descarga la APK desde [GitHub Releases](https://github.com/lazzzarito/Leeto/releases/tag/v0.1.13-beta).
+- Descarga la APK desde [GitHub Releases](https://github.com/lazzzarito/Leeto/releases/tag/v0.1.14-beta).
 - Instálala en tu Android y abre tus libros al instante.
 - Si escuchas con voz, puedes salir de la app y seguir con el audio desde la notificación.
 
@@ -132,7 +150,7 @@ Leeto abre los formatos más comunes para que no tengas que andar convirtiendo t
 
 ### ¿Listo para volver a leer con gusto?
 
-[**Descargar Leeto para Android**](https://github.com/lazzzarito/Leeto/releases/tag/v0.1.13-beta)
+[**Descargar Leeto para Android**](https://github.com/lazzzarito/Leeto/releases/tag/v0.1.14-beta)
 
 <br>
 
