@@ -1,19 +1,15 @@
-PASS onboarding aparece en primer uso
-PASS saludo personalizado en el header — Buenas noches, Juan
-PASS fondo de garabatos dispersos
-PASS buscador y botón Añadir con la misma altura — 40px / 40px
-PASS header fijo arriba
-PASS importar EPUB añade el libro
-PASS pestañas sticky a cuatro columnas
-PASS tras recargar, portada visible
-PASS sidebar visible en escritorio
-PASS tema automático oscuro
-PASS tema automático claro
-PASS modal de ajustes abre
-PASS interruptor de tema automático
-PASS lector abre a pantalla completa
-PASS gesto/teclado cambia de fragmento
-PASS índice jerárquico muestra la ruta activa
-PASS service worker registrado
-PASS la app abre offline
-PASS consola sin errores ni warnings
+PASS capturas regeneradas con la app v0.1.14 · Beta
+PASS onboarding de dos pasos: bienvenida y gestos del lector
+PASS biblioteca vacía móvil con pestañas, versión y zona para añadir libros
+PASS menú Añadir con archivos, carpeta y escaneo
+PASS biblioteca con 8 libros, portadas y progreso
+PASS biblioteca en escritorio con barra lateral
+PASS ajustes escritorio con la sección Modo de lectura visible
+PASS lector moderno con texto, acciones e índice accesibles
+PASS avance a siguiente fragmento del lector moderno
+PASS índice móvil con ruta activa y navegación jerárquica
+PASS lector clásico vertical con voz y palabra activa resaltada
+PASS lector clásico horizontal con página estimada y voz activa
+PASS sin barra de «fragmento de / porcentaje» junto a la voz
+PASS capturas móviles a 780×1688 y escritorio a 1440×900
+PASS todas las imágenes references en README.md existen
